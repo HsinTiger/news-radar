@@ -6,6 +6,79 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
+
+DEFAULT_EXPERIENCES_PATH = Path(__file__).resolve().parent / "config" / "hsin_experiences.md"
+_EXP_HEADING = re.compile(r"^##\s+(E\d+)(?:\s+(.*))?$")
+_EXP_KEYWORDS = re.compile(r"^\s*[-*]\s*關鍵詞\s*[：:]\s*(.+)$")
+_OPENING_BOLD_LINE = re.compile(r"\*\*(?:(?!\*\*).)+\*\*")
+_OPENING_ITALIC_LINE = re.compile(r"\*(?!\s)(?:(?!\*).)+\*")
+_QUOTED_SPAN = re.compile(
+    r"「(?:(?!\n\n)[^」])*」"
+    r"|『(?:(?!\n\n)[^』])*』"
+    r"|“(?:(?!\n\n)[^”])*”"
+)
+_EXPERIENCE_CLAIM = re.compile(
+    r"我(?:也)?(?:曾經|當年|那時候|那年|以前|過去|年輕時)(?!(?:一直)?(?:以為|認為|覺得|相信|看好|看壞|擔心))"
+    r"|我(?:也|曾)?(?:虧|賠|賺)(?:過|了|掉)"
+)
+
+
+def load_experiences(path: str | Path | None = None) -> list[dict]:
+    """讀取 Hsin 經歷庫，回傳 [{"id": "E1", "title": "...", "keywords": [...]}, ...]。"""
+    p = Path(path) if path is not None else DEFAULT_EXPERIENCES_PATH
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    items: list[dict] = []
+    current: dict | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("## "):
+            m = _EXP_HEADING.match(line)
+            if m:
+                current = {
+                    "id": m.group(1),
+                    "title": (m.group(2) or "").strip(),
+                    "keywords": [],
+                }
+                items.append(current)
+            else:
+                current = None
+            continue
+        if line.startswith("# "):
+            current = None
+            continue
+        if current is not None:
+            km = _EXP_KEYWORDS.match(line)
+            if km:
+                kws = [k.strip() for k in re.split(r"[｜|]", km.group(1)) if k.strip()]
+                current["keywords"].extend(kws)
+    return items
+
+
+def _first_prose_paragraph(body: str) -> str:
+    """跳過標題、整行斜體副標、引用、整行粗體、條列與空行，取出第一段正文。"""
+    lines: list[str] = []
+    for raw in body.splitlines():
+        s = raw.strip()
+        skip = (
+            not s
+            or s.startswith(("#", ">"))
+            or bool(re.match(r"^[-*]\s+", s))
+            or bool(_OPENING_BOLD_LINE.fullmatch(s))
+            or bool(_OPENING_ITALIC_LINE.fullmatch(s))
+        )
+        if not lines:
+            if skip:
+                continue
+            lines.append(s)
+        else:
+            if skip:
+                break
+            lines.append(s)
+    return " ".join(lines)
 
 # 實際出現在 2026-11-03～06 四篇裡、每篇都套一次的句子（讀多了就是 AI 腔）
 STOCK_PHRASES = (
@@ -129,7 +202,7 @@ def refusal_signals(article: str) -> list[str]:
     return hits if len(hits) >= 2 else []
 
 
-def style_feedback(article_md: str) -> list[dict]:
+def style_feedback(article_md: str, experiences_path: str | Path | None = None) -> list[dict]:
     text = article_md or ""
     body = re.split(r"^-{3,}\s*$", text, maxsplit=1, flags=re.M)[0]   # 文末取材區不檢查
     plain = _LINK.sub(" ", body)
@@ -238,4 +311,50 @@ def style_feedback(article_md: str) -> list[dict]:
             f"小標像標籤：{'、'.join(labels[:4])}",
             labels[0],
             "小標寫成一句主張或問題，讀者只掃小標也能知道這段的結論，例如「多 agent 多半只是角色扮演」。"))
+
+    # (a) 開場用假設情境
+    first_para = _first_prose_paragraph(body)
+    if "假設你" in first_para:
+        quote = next((s for s in re.split(r"(?<=[。！？])", first_para) if "假設你" in s), first_para).strip()
+        items.append(_item(
+            "開場用「假設你」假設情境，少了真實人物或時間點",
+            _LINK.sub(" ", quote).strip(),
+            "開場改成真實的人或有日期的時刻，假設情境移到正文中段。",
+        ))
+
+    # (b) 整篇看不到「我」（正文不含取材區，中文字數 ≥ 1500）
+    cjk_chars = len(re.findall(r"[\u4e00-\u9fff]", plain))
+    if cjk_chars >= 1500 and not re.search(r"我(?!們)", plain):
+        items.append(_item(
+            "整篇看不到「我」，只見中立分析或「我們」",
+            "（全文）",
+            "寫出作者原本怎麼想、這次被什麼挑戰、想法改了哪裡。",
+        ))
+
+    # (c) 疑似虛構個人經歷（引號內別人說的話先排除）
+    quotes: list[str] = []
+
+    def _stash_quote(m: re.Match) -> str:
+        quotes.append(m.group(0))
+        return f"\x00Q{len(quotes) - 1}\x00"
+
+    masked_plain = _QUOTED_SPAN.sub(_stash_quote, plain)
+    exps = load_experiences(experiences_path)
+    keywords = [kw.casefold() for exp in exps for kw in exp.get("keywords", []) if kw]
+    for raw_sent in re.split(r"(?<=[。！？])|\n+", masked_plain):
+        ms = raw_sent.strip()
+        if not ms or ms.startswith(("#", ">")):
+            continue
+        if not _EXPERIENCE_CLAIM.search(ms):
+            continue
+        orig_sent = re.sub(r"\x00Q(\d+)\x00", lambda m: quotes[int(m.group(1))], ms).strip()
+        lowered = orig_sent.casefold()
+        if any(kw in lowered for kw in keywords):
+            continue
+        items.append(_item(
+            "疑似虛構個人經歷，經歷庫裡沒有這件事",
+            orig_sent,
+            "刪掉，或改成不是親身經歷的寫法。",
+        ))
+
     return items

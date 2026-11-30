@@ -386,6 +386,7 @@ def assert_reader_ready_markdown(markdown: str) -> None:
 
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 COMMON_EDITORIAL_PATH = CONFIG_DIR / "editorial_voice.md"
+HSIN_EXPERIENCES_PATH = CONFIG_DIR / "hsin_experiences.md"
 AUDIENCE_EDITORIAL_PATH = CONFIG_DIR / "editorial_audience.md"
 DAILY_EDITORIAL_PATH = CONFIG_DIR / "editorial_daily.md"
 WEEKLY_EDITORIAL_PATH = CONFIG_DIR / "editorial_weekly.md"
@@ -550,7 +551,16 @@ def load_editorial_brief(profile: EditorialProfile) -> str:
     missing = [path for path in paths if not path.exists()]
     if missing:
         raise FileNotFoundError("missing editorial brief: " + ", ".join(str(path) for path in missing))
-    parts = [path.read_text(encoding="utf-8").strip() for path in paths]
+    parts: list[str] = []
+    for path in paths:
+        parts.append(path.read_text(encoding="utf-8").strip())
+        if path == COMMON_EDITORIAL_PATH and HSIN_EXPERIENCES_PATH != profile.brief_path:
+            try:
+                experiences = HSIN_EXPERIENCES_PATH.read_text(encoding="utf-8").strip()
+            except OSError:
+                experiences = ""
+            if experiences:
+                parts.append(experiences)
     frameworks = load_manny_frameworks(profile.brief_path.name)
     if frameworks:
         parts.append(frameworks)
