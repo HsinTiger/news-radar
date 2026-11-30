@@ -115,8 +115,8 @@ def test_rewrite_uses_same_order_as_first_writer(monkeypatch):
 def test_title_must_stay_on_the_articles_main_thread():
     """2026-11-17：講 AI 自己改工具的文章，標題被換成文中支線案例「迪士尼撤回 10 億美元投資」。"""
     body = "工程師讓 AI 改自己的工具跑了 17 小時。另外一提，迪士尼撤回 10 億美元投資。"
-    reply = json.dumps({"titles": ["迪士尼撤回 10 億美元投資", "AI 改了自己 17 小時"], "best": 1,
+    reply = json.dumps({"titles": ["迪士尼撤回十億美元投資", "AI 改了自己十七小時"], "best": 1,
                         "key_points": [], "note": ""}, ensure_ascii=False)
     out = headline_desk.polish(title="AI 自己改工具，人還剩什麼？", subtitle="", body=body, column="智取未來",
                                chat=lambda p: reply)
-    assert out["title"] == "AI 改了自己 17 小時"
+    assert out["title"] == "AI 改了自己十七小時"

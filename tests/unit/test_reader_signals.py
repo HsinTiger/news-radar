@@ -101,12 +101,12 @@ def test_title_arm_is_stable_and_learns(tmp_path):
 def test_headline_desk_follows_the_assigned_arm_and_blocks_clickbait():
     body = "Figure 創辦人希望六個月內讓機器人進家門，但在 30 間住家的成功率只有 56%，保險也還沒有著落。"
     reply = json.dumps({"titles": ["震驚！機器人六個月進家門", "機器人進家門卡在保險", "六個月進家，代價誰付",
-                                   "六個月進家門？成功率 56%", "30 間住家測出的機器人", "機器人進家門還要多久"],
+                                   "六個月進家門？成功率不到六成", "三十間住家測出的機器人", "機器人進家門還要多久"],
                         "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
     chat = lambda p: reply
     neutral = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
                                    chat=chat, arm="neutral")
-    assert neutral["title"] == "六個月進家門？成功率 56%" and neutral["title_style"] == "neutral"
+    assert neutral["title"] == "六個月進家門？成功率不到六成" and neutral["title_style"] == "neutral"
     tension = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
                                    chat=chat, arm="tension")
     assert tension["title"] == "機器人進家門卡在保險" and tension["title_style"] == "tension"   # 震驚那個被擋
