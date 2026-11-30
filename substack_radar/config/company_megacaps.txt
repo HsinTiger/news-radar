@@ -1,0 +1,29 @@
+# 賺錢有道不主動挑的超大型權值股（2026-12-01 中文 Substack 調研：大家都知道的公司拆解，讚數最低）。
+# 選股程式跳過這些；信哥要寫就手動改 .company_next。
+AAPL
+MSFT
+NVDA
+GOOGL
+GOOG
+AMZN
+META
+TSLA
+BRK.B
+AVGO
+LLY
+JPM
+V
+MA
+WMT
+XOM
+UNH
+COST
+ORCL
+NFLX
+JNJ
+PG
+HD
+ABBV
+BAC
+KO
+PEP
