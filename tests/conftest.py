@@ -127,3 +127,13 @@ def _no_live_model_calls(monkeypatch):
         monkeypatch.setattr(agy_models, "available_models", lambda **_k: [])
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def _isolate_writing_logs(tmp_path, monkeypatch):
+    """測試不准寫進正式的 logs/writing/*.csv（2026-11-22 跑測試把審稿紀錄混進正式帳，還原時誤刪正式資料）。"""
+    try:
+        from src import run_log
+    except Exception:
+        return
+    monkeypatch.setattr(run_log, "LOG_DIR", tmp_path / "writing_logs")
