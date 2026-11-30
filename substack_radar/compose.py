@@ -3128,6 +3128,10 @@ async def _run_inner(args: argparse.Namespace) -> int:
             print(f"[HeadlineDesk] 標題：{_head} → {desk['title']}")
             draft.title = apply_column_prefix(desk["title"], "ai" if source.get("column") == "ai" else mode,
                                               topic_category)
+        if desk.get("subtitle"):
+            _old_sub = getattr(draft, "subtitle", "") or ""
+            print(f"[HeadlineDesk] 副標：{_old_sub} → {desk['subtitle']}")
+            draft.subtitle = desk["subtitle"]
         key_points = desk["key_points"]
         # 標題實驗的分組記進 metadata（2026-11-20）。實際上線的標題才算數：系列文、標題台沒換標題時，
         # 用最後那個標題自己判斷屬於哪一組。

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 
-TITLE_MAX = 15
+TITLE_MAX = 18
 
 _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已定稿的文章做兩件事。
 讀者是台灣的知識工作者、工程師、投資人。這份電子報是 Hsin 一個人的思考紀錄，標題要讀得出一個人在說話。
@@ -64,10 +64,44 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 {body}"""
 
 
+_TITLE_TICKER = re.compile(r"(?<![A-Za-z])[A-Z]{3,5}(?![A-Za-z])")
+_TITLE_CLICHES = (
+    re.compile(r"不只.{0,8}[，,].{0,4}(?:它)?開始"),
+    re.compile(r"買的不是.{0,12}而是"),
+    re.compile(r"不是.{1,12}[，,]\s*(?:而)?是"),
+)
+
+
 def title_ok(title: str) -> bool:
     t = (title or "").strip()
-    # 字數不算空格：「上半年營收 163 億」的空格是排版，手機收件匣也不會因此多佔一個字
-    return bool(t) and len(re.sub(r"\s", "", t)) <= TITLE_MAX and not re.search(r"[：:｜|]", t)
+    n = len(re.sub(r"\s", "", t))
+    if not (1 <= n <= TITLE_MAX):
+        return False
+    if re.search(r"[0-9]", t):
+        return False
+    if _TITLE_TICKER.search(t):
+        return False
+    if re.search(r"[：:｜|【】]", t):
+        return False
+    return not any(p.search(t) for p in _TITLE_CLICHES)
+
+
+def subtitle_ok(subtitle: str, body: str, title: str) -> bool:
+    s = (subtitle or "").strip()
+    n = len(re.sub(r"\s", "", s))
+    if not (25 <= n <= 50):
+        return False
+    if not re.search(r"我(?!們)", s):
+        return False
+    nums = re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", s))
+    if len(nums) > 1 or not (set(nums) <= _numbers(body)):
+        return False
+    if re.search(r"[：:｜|]", s) or re.search(r"https?://|www\.", s, re.I):
+        return False
+    t_clean = (title or "").strip()
+    if t_clean and (t_clean in s or re.sub(r"\s+", "", t_clean) in re.sub(r"\s+", "", s)):
+        return False
+    return True
 
 
 def _to_traditional(text: str) -> str:
@@ -169,7 +203,7 @@ def apply_subheads(body: str, new_heads: list) -> tuple[str, int]:
 
 
 def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm: str | None = None) -> dict:
-    """回 {"title": 新標題或 None, "key_points": [..], "title_arm": .., "title_style": ..}。chat(prompt)->str 可注入測試。
+    """回 {"title": 新標題或 None, "subtitle": 新副標或 None, "key_points": [..], "title_arm": .., "title_style": ..}。chat(prompt)->str 可注入測試。
 
     標題實驗（2026-11-20，主編：張力要多少交給實驗數據決定）：每篇由 reader_signals.title_arm 抽「有張力／中性」
     其中一組，從那組的候選裡挑；那組沒有合格的才用另一組。title_style 記實際用上的那一組，每週報表拿去比讀者數。"""
@@ -191,7 +225,7 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
     except Exception as exc:
         print(f"[HeadlineDesk] ⚠️ 標題台失敗，保留原標題、不放重點：{str(exc)[:100]}")
         return {"title": None, "key_points": [], "note": "", "body": body, "subheads_changed": 0,
-                "title_arm": None, "title_style": None}
+                "title_arm": None, "title_style": None, "subtitle": None}
 
     titles = [pangu(str(t).strip()) for t in data.get("titles") or [] if str(t).strip()]
     try:
@@ -212,6 +246,12 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
         print(f"[HeadlineDesk] 候選{mark}［{ARM_LABEL[title_style(t)]}］{t}")
     print(f"[HeadlineDesk] 標題實驗：這篇抽到「{ARM_LABEL[arm]}」組"
           + ("" if not chosen or title_style(chosen) == arm else f"，但那組沒有合格的，改用「{ARM_LABEL[title_style(chosen)]}」"))
+    raw_sub = pangu(_to_traditional(str(data.get("subtitle") or "").strip())).strip()
+    new_sub = raw_sub if raw_sub and subtitle_ok(raw_sub, body, chosen or title) else None
+    if new_sub:
+        print(f"[HeadlineDesk] 副標更換：{new_sub}")
+    else:
+        print("[HeadlineDesk] 副標未更換（未提供或不合格）")
     points = grounded_points(data.get("key_points") or [], body)
     if len(points) < 2:
         points = []
@@ -226,7 +266,7 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
             if a != b:
                 print(f"[HeadlineDesk] 小標：{a} → {b}")
     return {"title": chosen, "key_points": points, "note": note, "body": new_body, "subheads_changed": n_heads,
-            "title_arm": arm, "title_style": title_style(chosen) if chosen else None}
+            "title_arm": arm, "title_style": title_style(chosen) if chosen else None, "subtitle": new_sub}
 
 
 def key_points_block(points: list) -> str:

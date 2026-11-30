@@ -19,11 +19,56 @@ if str(REPO) not in sys.path:
 # 等於完全沒算到台灣讀者在看什麼。台灣媒體提到的次數乘 3 再加進去。
 TW_FEEDS = ("TechNews 科技新報", "中央社 財經", "中央社 國際", "公視新聞 PTS")
 TW_WEIGHT = 3
+EVENT_WEIGHT = 5
 POOL_PATH = REPO / "substack_radar" / "config" / "company_pool.txt"
+MEGACAPS_PATH = REPO / "substack_radar" / "config" / "company_megacaps.txt"
 NEXT_PATH = REPO / "data" / "substack_drafts" / ".company_next"
 DONE_PATH = REPO / "data" / "substack_drafts" / ".company_done"
 DB = REPO / "data" / "01_harvest" / "news_radar.db"
 FAILED_PATH = REPO / "data" / "substack_drafts" / ".company_failed"
+
+_EVENT_RE = re.compile(
+    r"(?<![a-z])(?:price increases?|price hikes?|raises? prices|guidance|"
+    r"backlogs?|shortages?|capacity expansions?|orders)(?![a-z])|"
+    r"漲價|調漲|訂單|缺貨|擴產|財測",
+    re.I,
+)
+
+
+def load_megacaps(path: Path | str = MEGACAPS_PATH) -> set[str]:
+    p = Path(path)
+    if not p.exists():
+        return set()
+    out: set[str] = set()
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        out.add(s.upper())
+    return out
+
+
+def event_hits(undone, docs) -> Counter:
+    out: Counter = Counter()
+    for doc in docs or ():
+        d = (doc or "").lower()
+        if not _EVENT_RE.search(d):
+            continue
+        for tk, nm in undone:
+            key = (nm or "").lower()
+            if len(key) >= 4 and key in d:
+                out[tk] += 1
+    return out
+
+
+def choose(undone, heat, tw, ev, megacaps) -> tuple[str, str] | None:
+    megas = {m.upper() for m in (megacaps or ())}
+    pool = [(tk, nm) for tk, nm in undone if tk.upper() not in megas]
+    if not pool:
+        return None
+    score = lambda x: heat.get(x[0], 0) + TW_WEIGHT * tw.get(x[0], 0) + EVENT_WEIGHT * ev.get(x[0], 0)
+    hot = [x for x in pool if score(x) > 0]
+    return max(hot, key=score) if hot else pool[0]
 
 
 def _load_pool():
@@ -154,14 +199,17 @@ def main(argv=None) -> int:
     if not undone:
         print(f"[pick] 整個池（{len(items)} 家）都分析過了——補池或清 .company_done。"); return 3
 
+    megacaps = load_megacaps(REPO / "substack_radar" / "config" / "company_megacaps.txt")
     heat: Counter = Counter()
     tw: Counter = Counter()
+    ev: Counter = Counter()
     if DB.exists():
         try:
             conn = sqlite3.connect(str(DB))
-            blob = " ".join((t or "") + " " + (b or "") for t, b in conn.execute(
+            docs = [(t or "") + " " + (b or "") for t, b in conn.execute(
                 "SELECT title, substr(clean_markdown,1,600) FROM news_items "
-                "WHERE julianday('now') - julianday(fetched_at) < 7").fetchall()).lower()
+                "WHERE julianday('now') - julianday(fetched_at) < 7").fetchall()]
+            blob = " ".join(docs).lower()
             marks = ",".join("?" * len(TW_FEEDS))
             blob_tw = " ".join((t or "") + " " + (b or "") for t, b in conn.execute(
                 "SELECT title, substr(clean_markdown,1,600) FROM news_items "
@@ -172,15 +220,19 @@ def main(argv=None) -> int:
                 if len(key) >= 4:
                     heat[tk] = blob.count(key)
             tw = taiwan_heat(undone, blob_tw)
+            ev = event_hits(undone, docs)
         except Exception as e:
             print(f"[pick] 熱度略過：{e}")
 
-    score = lambda x: heat[x[0]] + TW_WEIGHT * tw[x[0]]
-    hot = [x for x in undone if score(x) > 0]
-    tk, nm = max(hot, key=score) if hot else undone[0]
+    picked = choose(undone, heat, tw, ev, megacaps)
+    if picked is None:
+        print("[pick] 剩下的公司全在超大型權值股清單內，沒有可挑的候選。"); return 3
+    tk, nm = picked
     if dry_run:
+        score = lambda x: heat[x[0]] + TW_WEIGHT * tw[x[0]] + EVENT_WEIGHT * ev[x[0]]
+        hot = [x for x in undone if x[0].upper() not in megacaps and score(x) > 0]
         for x in sorted(hot, key=score, reverse=True)[:8]:
-            print(f"[pick] 候選 {x[0]:6s} {x[1][:28]:28s} 英文熱度 {heat[x[0]]:3d}｜台灣媒體 {tw[x[0]]:3d}")
+            print(f"[pick] 候選 {x[0]:6s} {x[1][:28]:28s} 英文熱度 {heat[x[0]]:3d}｜台灣媒體 {tw[x[0]]:3d}｜事件 {ev[x[0]]:3d}")
         print(f"[pick]（試跑，不寫檔）會選：{tk}（{nm}）")
         return 0
     NEXT_PATH.parent.mkdir(parents=True, exist_ok=True)
