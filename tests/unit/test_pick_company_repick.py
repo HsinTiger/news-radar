@@ -15,6 +15,7 @@ def _load(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "DONE_PATH", tmp_path / ".company_done")
     monkeypatch.setattr(mod, "FAILED_PATH", tmp_path / ".company_failed")
     monkeypatch.setattr(mod, "DB", tmp_path / "none.db")
+    monkeypatch.setattr(mod, "REPO", tmp_path)          # 不讀正式的權值股清單（2026-12-01）
     monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: None)
     return mod
 
