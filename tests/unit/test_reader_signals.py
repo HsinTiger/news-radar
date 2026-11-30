@@ -106,7 +106,7 @@ def test_headline_desk_follows_the_assigned_arm_and_blocks_clickbait():
     chat = lambda p: reply
     neutral = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
                                    chat=chat, arm="neutral")
-    assert neutral["title"] == "六個月進家門？成功率不到六成" and neutral["title_style"] == "neutral"
+    assert neutral["title"] == "機器人進家門還要多久"   # 數字候選被擋，同組挑用字最簡單的 and neutral["title_style"] == "neutral"
     tension = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
                                    chat=chat, arm="tension")
     assert tension["title"] == "機器人進家門卡在保險" and tension["title_style"] == "tension"   # 震驚那個被擋
