@@ -3230,8 +3230,15 @@ async def _run_inner(args: argparse.Namespace) -> int:
     source_id = source.get("id")
     existing_evidence = _existing_substack_evidence(source_id)
     draft_id: Optional[int | str] = existing_evidence.get("draft_id")
-    if draft_id:
-        print(f"[Substack] reusing canonical remote draft id={draft_id}")
+    # 2026-12-01：重寫時若沿用舊草稿，新正文只寫在本機、永遠推不上去（4 篇 Hsin選觀點重寫就這樣白跑）。
+    # --fresh-draft 指定「這是重寫」：舊草稿留著不動，推一篇新的；已經發布過的不准，免得同題重複上架。
+    if draft_id and getattr(args, "fresh_draft", False):
+        if existing_evidence.get("public_url") or existing_evidence.get("post_id"):
+            raise SystemExit(f"[Substack] ❌ 這則已發布（{existing_evidence.get('public_url')}），--fresh-draft 不重推")
+        print(f"[Substack] 重寫：舊草稿 id={draft_id} 留著不動，推一篇新的")
+        draft_id = None
+    elif draft_id:
+        print(f"[Substack] reusing canonical remote draft id={draft_id}（正文沒有更新；重寫請加 --fresh-draft）")
     if not args.no_draft:
         if draft_id is None:
             draft_id = push_to_substack_draft(
@@ -3250,7 +3257,8 @@ async def _run_inner(args: argparse.Namespace) -> int:
 
     # 7b) FB 粉專同步發文。只在這次真的建了 Substack 草稿時才發（重用舊草稿＝重跑，
     # 不重發）；任何例外都吞掉——FB 是附帶產物，不能讓 Substack 這一輪失敗。
-    if draft_id is not None and not existing_evidence.get("draft_id") and not args.no_draft:
+    if draft_id is not None and not existing_evidence.get("draft_id") and not args.no_draft \
+            and not getattr(args, "fresh_draft", False):   # 重寫不重發 FB
         try:
             from substack_radar.fb_follow import post_with_draft
             post_with_draft(local_dir, draft)
@@ -3408,6 +3416,11 @@ def parse_args() -> argparse.Namespace:
         "--no-draft",
         action="store_true",
         help="Skip python-substack draft push (still writes files to disk + OneDrive)",
+    )
+    p.add_argument(
+        "--fresh-draft",
+        action="store_true",
+        help="重寫用：這則新聞已有未發布的草稿時，舊的留著，另推一篇新草稿（已發布的會拒絕）。",
     )
     p.add_argument(
         "--require-substack-draft",
