@@ -1289,6 +1289,14 @@ def apply_column_prefix(title: str, mode: str, topic_category: str = "") -> str:
     return f"{strip_column_label(title)}{COLUMN_PREFIX_SEP}{label}"
 
 
+def substack_display_title(title: str) -> str:
+    """讀者在 Substack／信箱看到的標題：不帶專欄名（2026-12-01 信哥：全靠分區，標題都拿掉）。
+
+    中文 Substack 283 個頻道的調研：帶「｜」分類標的標題平均少一成讚。專欄名只留在本機
+    metadata（分區、選稿、報表都靠它認專欄）和正文第一行的專欄說明。"""
+    return strip_column_label(title)
+
+
 def split_column_prefix(title: str) -> Tuple[str, str]:
     """把「專欄名｜標題」拆回兩截，給封面用。
 
@@ -1721,7 +1729,7 @@ def push_to_substack_draft(
         api = Api(cookies_string=cookies, publication_url=pub_url)
         user_id = api.get_user_id()
         post = Post(
-            title=title,
+            title=substack_display_title(title),
             subtitle=subtitle,
             user_id=user_id,
             audience=audience,

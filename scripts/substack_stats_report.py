@@ -68,7 +68,7 @@ def local_meta() -> dict:
         except Exception:
             continue
         if d.get("substack_draft_id"):
-            out[str(d["substack_draft_id"])] = d.get("source") or {}
+            out[str(d["substack_draft_id"])] = {**(d.get("source") or {}), "_title": d.get("title") or ""}
     return out
 
 
@@ -135,10 +135,11 @@ def main() -> int:
     for p in fetch_posts(api, base):
         s = dict(p.get("stats") or {})
         s["title"] = p.get("title") or ""
-        s["column"] = column_of(s["title"])
+        src = meta.get(str(p.get("id"))) or {}
+        # 2026-12-01 起 Substack 標題不帶專欄名，專欄改從本機 metadata 的標題認
+        s["column"] = column_of(src.get("_title") or s["title"])
         s["arm"] = arms.get(str(p.get("id")))
         s["when"] = datetime.fromisoformat(p["post_date"].replace("Z", "+00:00")).astimezone(TW)
-        src = meta.get(str(p.get("id"))) or {}
         s["title_style"], s["tw_gate"] = src.get("title_style"), src.get("tw_gate")
         s["comments_n"] = p.get("comment_count") or 0
         rows.append(s)
