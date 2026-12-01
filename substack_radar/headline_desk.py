@@ -15,6 +15,19 @@ import re
 
 TITLE_MAX = 18
 
+# 標題寫法（2026-12-01 主編排序 C > B > A，配重照偏好）
+STYLE_WEIGHTS = {"question": 0.5, "me": 0.3, "you": 0.2}
+STYLE_LABEL = {"question": "直球問題", "me": "我做了一件事", "you": "如果你是"}
+STYLE_OF_INDEX = ("question", "question", "question", "me", "me", "you")
+
+
+def pick_style(seed: str) -> str:
+    import hashlib
+    import random
+
+    rng = random.Random(int(hashlib.sha256(seed.encode()).hexdigest()[:12], 16))
+    return rng.choices(list(STYLE_WEIGHTS), weights=list(STYLE_WEIGHTS.values()))[0]
+
 _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已定稿的文章做兩件事。
 讀者是台灣的知識工作者、工程師、投資人。這份電子報是 Hsin 一個人的思考紀錄，標題要讀得出一個人在說話。
 
@@ -22,18 +35,23 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 寫手原本的標題：{title}
 副標：{subtitle}
 
-【一】寫 6 個標題候選，每個 8–18 個字：
-- 前 3 個「有張力」：帶一個文章確實支持的張力字（例如卡住、虧、欠、輸、代價、危機、來不及），
-  講出誰會損失什麼、哪裡出了問題。
-- 後 3 個「中性」：不用負面字，靠一個違反直覺的反差、一個人的選擇，或讀者的處境讓人想點開。
-- 兩組都要讓讀者對號入座：寫他的處境、他的錢、他的工作會怎樣。可以用「我」或「你」（中文 Substack 數據：有的平均多一成讚）。
-- 不放數字、股票代號、英文縮寫、【】（這幾種平均少一成讚）。不用套路句型：「X 不只想賣 Y，它開始……」「買的不是 A，而是 B」「不是 X，是 Y」。
-- 用常見的字、短句，不用抽象詞（悖論、範式、本質、維度、賦能、敘事、機制……）：分析三萬多組標題實驗的研究發現，
-  用字越簡單，點的人越多。
+【一】寫 6 個標題候選，依序三種寫法（2026-12-01 主編定案；中文 Substack 284 個頻道、5,702 篇的數據：
+問到讀者自己、或作者親口說一件事的標題讚數最多，數字、公司名、逗號拆兩段的反而較少）：
+- 第 1–3 個「直球問題」：一句話問出這篇真正在回答的大問題，短、直接，像在問所有人。
+  例：「花得少，就是過得差嗎？」「AI 時代，老牌公司會輸嗎？」「記憶體超級周期值得參與嗎？」
+- 第 4–5 個「我做了一件事」：第一人稱講一個具體的動作或改變，讓人好奇為什麼。
+  例：「我把抖音、小紅書全卸載了」「我不再被消費降級的新聞嚇到了」「我不敢再看綠燈就簽字了」
+- 第 6 個「如果你是……」：點名讀者的處境，再問一個跟他切身相關的決定。
+  例：「如果你不是富二代，該不該買房？」「如果你包月用 AI 助理，該擔心什麼？」
+共同規則：
+- 6–16 個字，一口氣讀完的一句話；盡量不要用逗號拆成兩段，不要「拆完……才懂」「看完我才發現」這種交代過程的寫法。
+- 可以有點刺：「會輸嗎」「該怕嗎」「你的命運」「代價」這類字可以用，但文章一定要撐得住，不誇大事實。
+- 不放數字、股票代號、英文縮寫、【】。不用套路句型：「X 不只想賣 Y，它開始……」「買的不是 A，而是 B」「不是 X，是 Y」。
+- 用常見的字，不用抽象詞（悖論、範式、本質、維度、賦能、敘事、機制……）：用字越簡單，點的人越多。
 - 不要冒號、不要「｜」、不要節目名、不要問「你知道嗎」這類空問句；英文詞一律完整，不要截斷。
-- 只能用文章裡有的事實，不誇大、不恐嚇；不要「震驚」「必看」「竟然」「99% 的人」這類標題黨字眼。
+- 不要「震驚」「必看」「竟然」「99% 的人」這類標題黨字眼。
 - 標題要講這篇的主線（寫手原本的標題在講的那件事），不能拿文中一個支線案例或細節當標題。
-兩組各自把你認為點閱率最高的放在該組第一個；best 填全部 6 個裡你最看好的序號（1–6）。
+每種寫法裡把你認為點閱率最高的放在那一組第一個；best 填全部 6 個裡你最看好的序號（1–6）。
 
 【二】寫「30 秒看重點」三條，每條 ≤40 字：
 - 只滑到這裡就離開的讀者，也能帶走這篇最重要的三件事。
@@ -55,8 +73,10 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 - 只能用該段已有的事實，不新增數字。原本就清楚的保留原樣。
 - 文章沒有小標就回空陣列。
 
-【五】重寫副標：一句話、25–50 個字、用第一人稱「我」，說出這件事讓我在意什麼、讀者讀完能帶走什麼。
-- 最多一個數字，而且要是文章裡有的；不重複標題的話；不放節目名、來賓名當資料卡；不要冒號和「｜」。
+【五】重寫副標：一刀反差句，15–40 個字、一句話。
+- 像榜首那篇的副標「市場在賣你安全感，你付出的卻是 30 年的選擇權。」：前半講大家以為的，後半一刀戳破，讀者讀完會想點開。
+- 可以用「卻」「其實」「不是……而是……」做反差；不用寫「我原本以為……才發現……」的心路。
+- 最多一個數字，而且要是文章裡有的；不重複標題的話；不放節目名、來賓名；不要冒號和「｜」。
 
 只輸出 JSON：{{"titles": ["", "", "", "", "", ""], "best": 1, "key_points": ["", "", ""], "note": "", "subheads": [], "subtitle": ""}}
 
@@ -86,12 +106,13 @@ def title_ok(title: str) -> bool:
     return not any(p.search(t) for p in _TITLE_CLICHES)
 
 
+SUB_MIN, SUB_MAX = 15, 40   # 2026-12-01 主編選「一刀反差句」：短、不必第一人稱
+
+
 def subtitle_ok(subtitle: str, body: str, title: str) -> bool:
     s = (subtitle or "").strip()
     n = len(re.sub(r"\s", "", s))
-    if not (25 <= n <= 50):
-        return False
-    if not re.search(r"我(?!們)", s):
+    if not (SUB_MIN <= n <= SUB_MAX):
         return False
     nums = re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", s))
     if len(nums) > 1 or not (set(nums) <= _numbers(body)):
@@ -232,27 +253,37 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
         best = int(data.get("best") or 1)
     except (TypeError, ValueError):
         best = 1
-    from substack_radar.reader_signals import ARM_LABEL, is_clickbait, title_arm, title_complexity, title_style
+    from substack_radar.reader_signals import is_clickbait, title_complexity, title_style
 
-    arm = arm or title_arm(seed=f"{column}|{title}")
-    ordered = ([titles[best - 1]] if 1 <= best <= len(titles) else []) + titles
+    # 2026-12-01 主編定案：直球問題 > 我做了一件事 > 如果你是……，照偏好配重抽一種寫法；
+    # 同一篇重跑抽到同一種。那種沒有合格的，就照偏好順序找下一種。
+    style = arm if arm in STYLE_WEIGHTS else pick_style(f"{column}|{title}")
+    def style_of(t):
+        i = titles.index(t)
+        return STYLE_OF_INDEX[i] if i < len(STYLE_OF_INDEX) else "question"
+    best_t = titles[best - 1] if 1 <= best <= len(titles) else None
     anchor = f"{title} {subtitle}"
-    usable = [t for t in ordered if title_ok(t) and on_topic(t, anchor) and not is_clickbait(t)]
-    # 同一組裡挑用字最簡單的；一樣簡單就照總編輯的排序（sorted 是穩定排序）
-    in_arm = sorted((t for t in usable if title_style(t) == arm), key=title_complexity)
-    chosen = next(iter(in_arm), None) or next(iter(sorted(usable, key=title_complexity)), None)
+    usable = [t for t in titles if title_ok(t) and on_topic(t, anchor) and not is_clickbait(t)]
+    chosen = None
+    for st in [style] + [k for k in STYLE_WEIGHTS if k != style]:
+        group = [t for t in usable if style_of(t) == st]
+        if best_t in group:                       # 總編輯最看好的排前面；再挑用字最簡單的（穩定排序）
+            group.remove(best_t)
+            group.insert(0, best_t)
+        group.sort(key=title_complexity)
+        if group:
+            chosen = group[0]
+            break
     for t in titles:
-        mark = "✅" if t == chosen else ("❌" if not title_ok(t) or is_clickbait(t) else "  ")
-        print(f"[HeadlineDesk] 候選{mark}［{ARM_LABEL[title_style(t)]}］{t}")
-    print(f"[HeadlineDesk] 標題實驗：這篇抽到「{ARM_LABEL[arm]}」組"
-          + ("" if not chosen or title_style(chosen) == arm else f"，但那組沒有合格的，改用「{ARM_LABEL[title_style(chosen)]}」"))
+        mark = "✅" if t == chosen else ("❌" if t not in usable else "  ")
+        print(f"[HeadlineDesk] 候選{mark}［{STYLE_LABEL[style_of(t)]}］{t}")
+    print(f"[HeadlineDesk] 標題寫法：這篇抽到「{STYLE_LABEL[style]}」"
+          + ("" if not chosen or style_of(chosen) == style else f"，但那組沒有合格的，改用「{STYLE_LABEL[style_of(chosen)]}」"))
     raw_sub = pangu(_to_traditional(str(data.get("subtitle") or "").strip())).strip()
     # 原副標已經合格就不換（2026-12-01：合格的「我擔心……」被換成更生硬的「我在意……因此拆解……」）
-    keep_old = bool(subtitle) and subtitle_ok(subtitle, body, chosen or title)
-    new_sub = raw_sub if raw_sub and not keep_old and subtitle_ok(raw_sub, body, chosen or title) else None
-    if keep_old:
-        print("[HeadlineDesk] 原副標已合格，不換")
-    elif new_sub:
+    # 2026-12-01 改成一刀反差句：新副標合格就換（舊的多半是「我原本以為……」長句）
+    new_sub = raw_sub if raw_sub and subtitle_ok(raw_sub, body, chosen or title) else None
+    if new_sub:
         print(f"[HeadlineDesk] 副標更換：{new_sub}")
     else:
         print("[HeadlineDesk] 副標未更換（未提供或不合格）")
@@ -270,7 +301,8 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
             if a != b:
                 print(f"[HeadlineDesk] 小標：{a} → {b}")
     return {"title": chosen, "key_points": points, "note": note, "body": new_body, "subheads_changed": n_heads,
-            "title_arm": arm, "title_style": title_style(chosen) if chosen else None, "subtitle": new_sub}
+            "title_arm": (style_of(chosen) if chosen else style), "title_style": title_style(chosen) if chosen else None,
+            "subtitle": new_sub}
 
 
 def key_points_block(points: list) -> str:

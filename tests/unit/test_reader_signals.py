@@ -98,18 +98,25 @@ def test_title_arm_is_stable_and_learns(tmp_path):
     assert wins >= 190                                           # 證據夠了就幾乎都用贏的那組
 
 
-def test_headline_desk_follows_the_assigned_arm_and_blocks_clickbait():
+def test_headline_desk_follows_the_picked_style_and_blocks_clickbait():
+    """2026-12-01 主編定案：候選依序 直球問題×3、我做了一件事×2、如果你是×1。"""
     body = "Figure 創辦人希望六個月內讓機器人進家門，但在 30 間住家的成功率只有 56%，保險也還沒有著落。"
-    reply = json.dumps({"titles": ["震驚！機器人六個月進家門", "機器人進家門卡在保險", "六個月進家，代價誰付",
-                                   "六個月進家門？成功率不到六成", "30 間住家測出的機器人", "機器人進家門還要多久"],
+    reply = json.dumps({"titles": ["震驚！機器人要進家門了", "機器人進家門還要多久？", "30 間住家測出什麼",
+                                   "我不急著買家務機器人了", "我先不讓機器人進家門", "如果你想買機器人，先問保險"],
                         "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
     chat = lambda p: reply
-    neutral = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
-                                   chat=chat, arm="neutral")
-    assert neutral["title"] == "機器人進家門還要多久"   # 數字候選被擋，同組挑用字最簡單的 and neutral["title_style"] == "neutral"
-    tension = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅",
-                                   chat=chat, arm="tension")
-    assert tension["title"] == "機器人進家門卡在保險" and tension["title_style"] == "tension"   # 震驚那個被擋
+    q = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="question")
+    assert q["title"] == "機器人進家門還要多久？" and q["title_arm"] == "question"   # 震驚、數字都被擋
+    me = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="me")
+    assert me["title"] in ("我不急著買家務機器人了", "我先不讓機器人進家門") and me["title_arm"] == "me"
+    you = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="you")
+    assert you["title"] == "如果你想買機器人，先問保險"
+
+
+def test_style_weights_follow_editor_preference():
+    picks = [headline_desk.pick_style(f"s{i}") for i in range(2000)]
+    assert headline_desk.pick_style("同一篇") == headline_desk.pick_style("同一篇")
+    assert picks.count("question") > picks.count("me") > picks.count("you") > 200
 
 
 def test_weekly_report_detrends_and_skips_unsettled_posts():
@@ -216,7 +223,7 @@ def test_simpler_titles_win_within_the_assigned_arm():
                                    "保險卡住了機器人", "機器人進家，代價誰付", "成功率 56% 的家務機器人"],
                         "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
     out = headline_desk.polish(title="家用機器人進家門", subtitle="", body=body, column="吹牛免稅",
-                               chat=lambda p: reply, arm="neutral")
+                               chat=lambda p: reply, arm="question")
     assert out["title"] == "機器人進家門還要多久"                               # 總編輯排第一的「範式轉移」比較難讀
 
 

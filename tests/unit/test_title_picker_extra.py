@@ -32,9 +32,8 @@ def test_title_ok_edge_cases():
 def test_subtitle_ok_edge_cases():
     base = "我原本以為這只是單一公司的問題，看完才發現整條鏈都在動了"
     assert hd.subtitle_ok(base, BODY, "完全不同的標題")
-    # 「我們」不算「我」，除非另有獨立的「我」
-    assert not hd.subtitle_ok("我們原本以為這只是單一公司的問題，看完才發現整條鏈都在動了", BODY, "他題")
-    assert hd.subtitle_ok("我們原本以為沒事，但我看完後發現整條供應鏈都已經在動了", BODY, "他題")
+    # 2026-12-01 起不必第一人稱
+    assert hd.subtitle_ok("我們原本以為這只是單一公司的問題，看完才發現整條鏈都在動了", BODY, "他題")
     # 千分位逗號比對與重複數字
     assert hd.subtitle_ok("我原本以為 2650 億只是小事，看完才發現整條鏈都動起來了", BODY, "他題")
     assert hd.subtitle_ok("我原本以為毛利只差 3.5 個點，看完才發現整條鏈都動起來了", BODY, "他題")
