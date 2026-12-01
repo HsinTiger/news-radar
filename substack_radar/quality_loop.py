@@ -1172,6 +1172,27 @@ def _run_review_loop_ledger(article_md: str, *, fact_block: str, eval_kwargs: di
     need_audit, prev_norm = True, ""
     authors = [writer] if writer else []          # 動過筆的人都不能當查核員
     audited_once = False
+    try:
+        from substack_radar import opening_judge
+        verdict = opening_judge.judge_opening(current)
+        if verdict is None:
+            print("[Review] 開場判讀：略過")
+        elif verdict.get("pass"):
+            print("[Review] 開場判讀：✅")
+        else:
+            reason = str(verdict.get("理由") or "")
+            print(f"[Review] 開場判讀：❌（{reason}）")
+            revised, ok = opening_judge.rewrite_opening(
+                current, reason, evidence_pack(fact_block, sources, article=current)
+            )
+            if ok:
+                current = revised
+                report.patches += 1
+                print("[Review] 🩹 開場改成從人或時刻寫起")
+            else:
+                print("[Review] ⚠️ 開場重寫沒過，保留原開場")
+    except Exception as exc:
+        print(f"[Review] ⚠️ 開場判讀異常（{str(exc)[:100]}），略過")
     for attempt in range(max_attempts + 1):
         violations = evaluate(current, **eval_kwargs)
         report.history.append(violations)
