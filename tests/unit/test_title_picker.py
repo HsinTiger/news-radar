@@ -73,3 +73,13 @@ def test_megacaps_skipped_and_events_boost(tmp_path):
     assert tk == "IFNNY"                                   # 權值股被跳過；有事件的贏過熱度略高的
     tk, _ = pk.choose(undone, Counter(), Counter(), Counter(), megas)
     assert tk == "IFNNY"                                   # 都沒熱度：取第一個非權值股
+
+
+def test_polish_keeps_valid_original_subtitle():
+    old_ok = "我以前以為漲價只是一家公司的事，讀完供電鏈才知道整條線都在動，你會知道該盯哪裡"
+    new_sub = "我原本以為漲價只是單一公司的事，看完供電鏈才發現整條線都在動，你會知道接下來該盯哪裡"
+    reply = {"titles": ["我以為漲價只是一家公司的事"] * 6, "best": 1, "key_points": [], "note": "",
+             "subheads": [], "subtitle": new_sub}
+    out = hd.polish(title="原標題", subtitle=old_ok, body=BODY, column="賺錢有道",
+                    chat=lambda p: json.dumps(reply, ensure_ascii=False), arm="neutral")
+    assert out["subtitle"] is None          # 原副標合格就不換

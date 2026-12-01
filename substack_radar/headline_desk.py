@@ -247,8 +247,12 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
     print(f"[HeadlineDesk] 標題實驗：這篇抽到「{ARM_LABEL[arm]}」組"
           + ("" if not chosen or title_style(chosen) == arm else f"，但那組沒有合格的，改用「{ARM_LABEL[title_style(chosen)]}」"))
     raw_sub = pangu(_to_traditional(str(data.get("subtitle") or "").strip())).strip()
-    new_sub = raw_sub if raw_sub and subtitle_ok(raw_sub, body, chosen or title) else None
-    if new_sub:
+    # 原副標已經合格就不換（2026-12-01：合格的「我擔心……」被換成更生硬的「我在意……因此拆解……」）
+    keep_old = bool(subtitle) and subtitle_ok(subtitle, body, chosen or title)
+    new_sub = raw_sub if raw_sub and not keep_old and subtitle_ok(raw_sub, body, chosen or title) else None
+    if keep_old:
+        print("[HeadlineDesk] 原副標已合格，不換")
+    elif new_sub:
         print(f"[HeadlineDesk] 副標更換：{new_sub}")
     else:
         print("[HeadlineDesk] 副標未更換（未提供或不合格）")
