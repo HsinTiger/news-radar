@@ -245,7 +245,7 @@ def role_of(category: str) -> str:
 
 
 def _default_chat(prompt: str) -> tuple[str, str]:
-    """共用文件組的讀卡函式：agy Gemini 3.8 Flash 優先，閘道 fast 後備。"""
+    """共用文件組的讀卡函式：agy Gemini 4 Hydrogen 優先，閘道 fast 後備。"""
     from substack_radar.filings_desk import _default_chat as shared
     return shared(prompt)
 

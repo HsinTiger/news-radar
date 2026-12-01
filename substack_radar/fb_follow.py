@@ -787,7 +787,7 @@ def _audit(prompt: str, writer: str) -> tuple[str, str]:
         from substack_radar.quality_loop import run_fallback_text
 
         return run_fallback_text(prompt, AGY_TIMEOUT_S)
-    pool = [auditor_for(writer), "Claude Sonnet 4.6 (Thinking)", *AUDIT_MODEL_CHAIN]
+    pool = [auditor_for(writer), "Claude Sonnet 5.5 (High)", *AUDIT_MODEL_CHAIN]
     order = []
     for model in pool:
         if model not in order:

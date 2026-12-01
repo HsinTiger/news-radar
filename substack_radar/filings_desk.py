@@ -266,7 +266,7 @@ def verify_card(raw: dict, chunk: str) -> tuple[bool, str]:
     return True, ""
 
 
-EXTRACT_AGY_MODEL = os.getenv("SUBSTACK_EXTRACT_AGY_MODEL", "Gemini 3.8 Flash (Medium)")
+EXTRACT_AGY_MODEL = os.getenv("SUBSTACK_EXTRACT_AGY_MODEL", "Gemini 4 Hydrogen (Medium)")
 
 
 def _default_chat(prompt: str) -> tuple[str, str]:

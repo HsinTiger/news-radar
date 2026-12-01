@@ -346,7 +346,7 @@ async def _try_gemini_cli(
 # 只在本機（Mac）可用；雲端 runner 沒裝 agy → _agy_available() 回 False 自動略過。
 # --------------------------------------------------------------------------
 AGY_BIN = os.path.expanduser(os.getenv("AGY_BIN", "~/.local/bin/agy"))
-AGY_MODEL = os.getenv("AGY_MODEL", "Gemini 3.1 Pro (High)")
+AGY_MODEL = os.getenv("AGY_MODEL", "")
 # agy 內部的模型後備鏈（逗號分隔，依序嘗試）。強模型先、續航模型後。
 # 設 AGY_MODEL 時它一律排第一，鏈只當它的後備——這樣單次覆寫
 # （AGY_MODEL="..." python compose.py）語意不變，仍然「優先用我指定的」。
@@ -414,7 +414,7 @@ def _agy_quota_or_hang(error: str) -> bool:
     return any(k in text for k in ("resource_exhausted", "429", "print timeout", "timeout", "quota"))
 AGY_MODEL_CHAIN = os.getenv(
     "AGY_MODEL_CHAIN",
-    "Claude Opus 4.6 (Thinking),Gemini 3.6 Flash (High),Gemini 3.1 Pro (High)",
+    "Gemini 4 Neon (High),Gemini 4 Carbon (High),Gemini 4 Hydrogen (High),Claude Sonnet 5.5 (High)",
 )
 
 

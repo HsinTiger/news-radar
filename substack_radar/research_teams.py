@@ -543,7 +543,7 @@ def _is_met(role: str, cards: list[TeamCard]) -> bool:
 
 
 def _default_chat(prompt: str) -> tuple[str, str]:
-    """共用文件組的讀卡函式：agy Gemini 3.8 Flash 優先，閘道 fast 後備（2026-11-21 Gemini 系優先）。"""
+    """共用文件組的讀卡函式：agy Gemini 4 Hydrogen 優先，閘道 fast 後備（2026-11-21 Gemini 系優先）。"""
     from substack_radar.filings_desk import _default_chat as shared
     return shared(prompt)
 
