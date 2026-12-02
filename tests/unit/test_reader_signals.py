@@ -101,16 +101,32 @@ def test_title_arm_is_stable_and_learns(tmp_path):
 def test_headline_desk_follows_the_picked_style_and_blocks_clickbait():
     """2026-12-01 主編定案：候選依序 直球問題×3、我做了一件事×2、如果你是×1。"""
     body = "Figure 創辦人希望六個月內讓機器人進家門，但在 30 間住家的成功率只有 56%，保險也還沒有著落。"
-    reply = json.dumps({"titles": ["震驚！機器人要進家門了", "機器人進家門還要多久？", "30 間住家測出什麼",
+    reply = json.dumps({"titles": ["機器人進家門還要多久？", "你敢讓機器人進家門嗎？", "你家是第 30 間測試屋嗎",
                                    "我不急著買家務機器人了", "我先不讓機器人進家門", "如果你想買機器人，先問保險"],
                         "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
     chat = lambda p: reply
     q = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="question")
-    assert q["title"] == "機器人進家門還要多久？" and q["title_arm"] == "question"   # 震驚、數字都被擋
+    assert q["title"] == "你敢讓機器人進家門嗎？" and q["title_arm"] == "question"   # 沒有你／我的、有數字的都被擋
     me = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="me")
     assert me["title"] in ("我不急著買家務機器人了", "我先不讓機器人進家門") and me["title_arm"] == "me"
     you = headline_desk.polish(title="機器人六個月進家門", subtitle="", body=body, column="吹牛免稅", chat=chat, arm="you")
     assert you["title"] == "如果你想買機器人，先問保險"
+
+
+def test_question_without_person_falls_to_next_style():
+    """2026-12-02 主編定案：直球問題一定要有「你」或「我」，沒有就換下一種寫法。"""
+    assert headline_desk.has_person("你花得少，就是過得差嗎？") and headline_desk.has_person("我還該相信綠燈嗎？")
+    assert not headline_desk.has_person("花得少，就是過得差嗎？") and not headline_desk.has_person("我們會輸嗎？")
+    body = "家用機器人想進家門，保險還沒有著落。"
+
+    def run(titles):
+        reply = json.dumps({"titles": titles, "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
+        return headline_desk.polish(title="機器人進家門", subtitle="", body=body, column="c", chat=lambda p: reply, arm="question")
+
+    qs = ["機器人進家門還要多久？", "機器人進家門安全嗎？", "機器人進家門誰負責？"]
+    out = run(qs + ["我先不讓機器人進家門", "我不急著買機器人了", "如果你想買機器人，先問什麼？"])
+    assert out["title_arm"] == "me"
+    assert run(qs)["title"] in qs                                 # 全部都沒有人稱：仍給合格標題，不退回舊的
 
 
 def test_style_weights_follow_editor_preference():
@@ -219,12 +235,12 @@ def test_simpler_titles_win_within_the_assigned_arm():
     assert reader_signals.title_complexity("悖論的理性：合作是極致的自私") > reader_signals.title_complexity("醒來就欠世界八小時")
     assert reader_signals.title_complexity("AI 自己改工具") == 0                 # AI 是常見字
     body = "家用機器人的時程、成功率 56%、保險。"
-    reply = json.dumps({"titles": ["機器人家務的範式轉移", "機器人進家門還要多久", "家務機器人敘事的本質",
+    reply = json.dumps({"titles": ["你家機器人的範式轉移", "機器人進你家還要多久", "家務機器人敘事的本質",
                                    "保險卡住了機器人", "機器人進家，代價誰付", "成功率 56% 的家務機器人"],
                         "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
     out = headline_desk.polish(title="家用機器人進家門", subtitle="", body=body, column="吹牛免稅",
                                chat=lambda p: reply, arm="question")
-    assert out["title"] == "機器人進家門還要多久"                               # 總編輯排第一的「範式轉移」比較難讀
+    assert out["title"] == "機器人進你家還要多久"                               # 總編輯排第一的「範式轉移」比較難讀
 
 
 def test_editor_pick_prefers_what_readers_would_forward(monkeypatch):

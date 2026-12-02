@@ -21,6 +21,11 @@ STYLE_LABEL = {"question": "直球問題", "me": "我做了一件事", "you": "�
 STYLE_OF_INDEX = ("question", "question", "question", "me", "me", "you")
 
 
+def has_person(title: str) -> bool:
+    """有「你」或「我」（「我們」不算）。2026-12-02 主編定案：直球問題一定要有。"""
+    return bool(re.search(r"你|我(?!們)", title or ""))
+
+
 def pick_style(seed: str) -> str:
     import hashlib
     import random
@@ -36,9 +41,10 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 副標：{subtitle}
 
 【一】寫 6 個標題候選，依序三種寫法（2026-12-01 主編定案；中文 Substack 284 個頻道、5,702 篇的數據：
-問到讀者自己、或作者親口說一件事的標題讚數最多，數字、公司名、逗號拆兩段的反而較少）：
-- 第 1–3 個「直球問題」：一句話問出這篇真正在回答的大問題，短、直接，像在問所有人。
-  例：「花得少，就是過得差嗎？」「AI 時代，老牌公司會輸嗎？」「記憶體超級周期值得參與嗎？」
+標題有「我」或「你」的讚數約多 13%，單純用問句沒有加分，放數字的約少一成）：
+- 第 1–3 個「直球問題」：一句話問出這篇真正在回答的大問題，短、直接，**一定要有「你」或「我」**，問到一個人身上。
+  例：「你花得少，就是過得差嗎？」「你的公司會輸給 AI 嗎？」「我還該相信綠燈嗎？」
+  「你」「我」要在句子裡有作用（誰的錢、誰的工作、誰的決定），不要硬塞在句首。
 - 第 4–5 個「我做了一件事」：第一人稱講一個具體的動作或改變，讓人好奇為什麼。
   例：「我把抖音、小紅書全卸載了」「我不再被消費降級的新聞嚇到了」「我不敢再看綠燈就簽字了」
   只能寫文章裡作者真的寫到的想法轉變或打算；文章沒寫過的親身動作（「我把刷卡都換算成工時」）不准編。
@@ -267,7 +273,7 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
     usable = [t for t in titles if title_ok(t) and on_topic(t, anchor) and not is_clickbait(t)]
     chosen = None
     for st in [style] + [k for k in STYLE_WEIGHTS if k != style]:
-        group = [t for t in usable if style_of(t) == st]
+        group = [t for t in usable if style_of(t) == st and (st != "question" or has_person(t))]
         if best_t in group:                       # 總編輯最看好的排前面；再挑用字最簡單的（穩定排序）
             group.remove(best_t)
             group.insert(0, best_t)
@@ -275,6 +281,9 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
         if group:
             chosen = group[0]
             break
+    if chosen is None and usable:                 # 三種寫法都沒有合格的：寧可用沒有人稱的問句，也不退回舊標題
+        chosen = min(usable, key=title_complexity)
+        print("[HeadlineDesk] ⚠️ 沒有帶「你／我」的合格候選，這篇用沒有人稱的標題")
     for t in titles:
         mark = "✅" if t == chosen else ("❌" if t not in usable else "  ")
         print(f"[HeadlineDesk] 候選{mark}［{STYLE_LABEL[style_of(t)]}］{t}")
