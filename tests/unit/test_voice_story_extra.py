@@ -129,3 +129,18 @@ def test_invented_experience_markers_quotes_and_missing_bank(tmp_path):
     # 取材區不檢查
     in_refs = "今天開會討論了三個方案。\n\n---\n\n我曾經在 2010 年買過比特幣。"
     assert not any("經歷庫" in i["問題"] for i in style_feedback(in_refs, experiences_path=bank))
+
+
+def test_private_experiences_are_merged_but_never_in_the_public_repo(tmp_path, monkeypatch):
+    """2026-12-04：repo 公開，每日一題的原話只放 data/private；寫手提示與文風檢查都要讀得到。"""
+    from substack_radar import style_gate
+
+    priv = tmp_path / "private.md"
+    priv.write_text("## E9 私人測試\n- 關鍵詞：剛需｜買房\n", encoding="utf-8")
+    monkeypatch.setattr(style_gate, "PRIVATE_EXPERIENCES_PATH", priv)
+    assert [e["id"] for e in style_gate.load_experiences()][-1] == "E9"
+    monkeypatch.setattr(composer, "HSIN_PRIVATE_EXPERIENCES_PATH", priv)
+    assert "E9 私人測試" in composer.load_editorial_brief(composer.HSIN_PROFILE)
+    assert composer.HSIN_PRIVATE_EXPERIENCES_PATH != composer.HSIN_EXPERIENCES_PATH
+    public = composer.HSIN_EXPERIENCES_PATH.read_text(encoding="utf-8")
+    assert "E3 " not in public and "E4 " not in public

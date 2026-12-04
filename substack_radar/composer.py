@@ -387,6 +387,7 @@ def assert_reader_ready_markdown(markdown: str) -> None:
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 COMMON_EDITORIAL_PATH = CONFIG_DIR / "editorial_voice.md"
 HSIN_EXPERIENCES_PATH = CONFIG_DIR / "hsin_experiences.md"
+HSIN_PRIVATE_EXPERIENCES_PATH = CONFIG_DIR.parents[1] / "data" / "private" / "hsin_experiences.md"   # repo 公開，私人原話只放本機
 AUDIENCE_EDITORIAL_PATH = CONFIG_DIR / "editorial_audience.md"
 DAILY_EDITORIAL_PATH = CONFIG_DIR / "editorial_daily.md"
 WEEKLY_EDITORIAL_PATH = CONFIG_DIR / "editorial_weekly.md"
@@ -555,12 +556,13 @@ def load_editorial_brief(profile: EditorialProfile) -> str:
     for path in paths:
         parts.append(path.read_text(encoding="utf-8").strip())
         if path == COMMON_EDITORIAL_PATH and HSIN_EXPERIENCES_PATH != profile.brief_path:
-            try:
-                experiences = HSIN_EXPERIENCES_PATH.read_text(encoding="utf-8").strip()
-            except OSError:
-                experiences = ""
-            if experiences:
-                parts.append(experiences)
+            for exp_path in (HSIN_EXPERIENCES_PATH, HSIN_PRIVATE_EXPERIENCES_PATH):
+                try:
+                    experiences = exp_path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    experiences = ""
+                if experiences:
+                    parts.append(experiences)
     frameworks = load_manny_frameworks(profile.brief_path.name)
     if frameworks:
         parts.append(frameworks)

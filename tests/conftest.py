@@ -137,3 +137,12 @@ def _isolate_writing_logs(tmp_path, monkeypatch):
     except Exception:
         return
     monkeypatch.setattr(run_log, "LOG_DIR", tmp_path / "writing_logs")
+
+
+@pytest.fixture(autouse=True)
+def _no_private_experiences(tmp_path, monkeypatch):
+    """測試不讀信哥本機的私人原話（data/private，不進 git），不然換一台機器結果就不同。"""
+    from substack_radar import composer, style_gate
+    missing = tmp_path / "no-private-experiences.md"
+    monkeypatch.setattr(composer, "HSIN_PRIVATE_EXPERIENCES_PATH", missing)
+    monkeypatch.setattr(style_gate, "PRIVATE_EXPERIENCES_PATH", missing)

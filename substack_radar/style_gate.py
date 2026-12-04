@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 
 DEFAULT_EXPERIENCES_PATH = Path(__file__).resolve().parent / "config" / "hsin_experiences.md"
+# 這個 repo 是公開的：2026-12-04 起「每日一題」問到的原話只放本機（data/ 不進 git），讀的時候兩份合併。
+PRIVATE_EXPERIENCES_PATH = Path(__file__).resolve().parents[1] / "data" / "private" / "hsin_experiences.md"
 _EXP_HEADING = re.compile(r"^##\s+(E\d+)(?:\s+(.*))?$")
 _EXP_KEYWORDS = re.compile(r"^\s*[-*]\s*關鍵詞\s*[：:]\s*(.+)$")
 _OPENING_BOLD_LINE = re.compile(r"\*\*(?:(?!\*\*).)+\*\*")
@@ -26,11 +28,14 @@ _EXPERIENCE_CLAIM = re.compile(
 
 def load_experiences(path: str | Path | None = None) -> list[dict]:
     """讀取 Hsin 經歷庫，回傳 [{"id": "E1", "title": "...", "keywords": [...]}, ...]。"""
-    p = Path(path) if path is not None else DEFAULT_EXPERIENCES_PATH
-    try:
-        text = p.read_text(encoding="utf-8")
-    except OSError:
-        return []
+    paths = [Path(path)] if path is not None else [DEFAULT_EXPERIENCES_PATH, PRIVATE_EXPERIENCES_PATH]
+    texts = []
+    for p in paths:
+        try:
+            texts.append(p.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+    text = "\n".join(texts)
     items: list[dict] = []
     current: dict | None = None
     for raw_line in text.splitlines():
