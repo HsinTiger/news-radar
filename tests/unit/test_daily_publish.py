@@ -130,3 +130,51 @@ def test_traces_that_survive_the_edit_block_publishing(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         dp.publish(api, cand, {}, "2026-10-16", "test")
     assert "prepublish" not in api.calls
+
+
+# ---------- 2026-12-04：一週只寄 3 封 ----------
+def test_only_tuesday_and_thursday_routine_posts_are_emailed(monkeypatch):
+    monkeypatch.delenv("SUBSTACK_EMAIL_DAYS", raising=False)
+    week = [date(2026, 12, 7 + i) for i in range(7)]                       # 週一～週日
+    assert [dp.should_email(d) for d in week] == [False, True, False, True, False, False, False]
+    monkeypatch.setenv("SUBSTACK_EMAIL_DAYS", "all")
+    assert all(dp.should_email(d) for d in week)                           # 一個設定就能改回天天寄
+
+
+class _SendApi(FakeApi):
+    """只記錄 send，其他沿用 FakeApi。"""
+    def publish_draft(self, _id, send=True, share_automatically=False):
+        self.calls.append(("publish", str(_id), send))
+
+    def get_draft(self, _id):
+        return {"is_published": False, "draft_body": json.dumps({"type": "doc", "content": []})}
+
+    def get_published_posts(self, **_k):
+        return {"posts": [{"id": i, "canonical_url": f"https://x/p/{i}"} for i in (1, 77)]}
+
+
+def test_publish_can_skip_email_and_records_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(dp, "DRAFTS_DIR", tmp_path)
+    monkeypatch.setattr(dp, "LEDGER_PATH", tmp_path / "l.json")
+    api, ledger = _SendApi(), {}
+    cand = dp.Candidate(tmp_path / "d" / "a", {"title": "t"}, dp.PODCAST, "t", "1", "")
+    assert dp.publish(api, cand, ledger, "2026-12-05", "r", email=False) == "https://x/p/1"
+    assert ("publish", "1", False) in api.calls and ledger["2026-12-05"]["emailed"] is False
+
+
+def test_flagship_needs_editor_approval_and_is_never_resent(tmp_path, monkeypatch):
+    monkeypatch.setattr(dp, "DRAFTS_DIR", tmp_path)
+    monkeypatch.setattr(dp, "LEDGER_PATH", tmp_path / "l.json")
+    monkeypatch.setattr(dp, "FLAGSHIP_PATH", tmp_path / "f.json")
+    monkeypatch.setattr(dp, "notify", lambda *a: None)
+    sun = date(2026, 12, 6)
+    api = _SendApi()
+    assert dp.publish_flagship(sun, api=api) is None and api.calls == []   # 沒有檔案
+    entry = {"draft_id": "77", "folder": "2026-12-05/x", "title": "我改變了對買房的看法", "approved": False}
+    (tmp_path / "f.json").write_text(json.dumps({sun.isoformat(): entry}), encoding="utf-8")
+    assert dp.publish_flagship(sun, api=api) is None and api.calls == []   # 還沒點頭
+    (tmp_path / "f.json").write_text(json.dumps({sun.isoformat(): {**entry, "approved": True}}), encoding="utf-8")
+    assert dp.publish_flagship(sun, api=api) == "https://x/p/77"
+    assert [c for c in api.calls if c[0] == "publish"] == [("publish", "77", True)]
+    assert dp.publish_flagship(sun, api=api) == "https://x/p/77"           # 再跑一次只回報，不重寄
+    assert len([c for c in api.calls if c[0] == "publish"]) == 1
