@@ -178,3 +178,9 @@ def test_flagship_needs_editor_approval_and_is_never_resent(tmp_path, monkeypatc
     assert [c for c in api.calls if c[0] == "publish"] == [("publish", "77", True)]
     assert dp.publish_flagship(sun, api=api) == "https://x/p/77"           # 再跑一次只回報，不重寄
     assert len([c for c in api.calls if c[0] == "publish"]) == 1
+
+
+def test_auto_notes_can_be_switched_off(monkeypatch, capsys):
+    monkeypatch.setenv("SUBSTACK_NOTES_AUTOPOST", "off")
+    dp.publish_note(dp.Candidate(dp.DRAFTS_DIR / "nope", {}, dp.PODCAST, "h", "1", ""), "https://x")   # 不貼、不寄信、不叫模型
+    assert "已停用" in capsys.readouterr().out

@@ -109,6 +109,54 @@ def fetch_posts(api, base: str) -> list[dict]:
     return posts
 
 
+LOYAL_GOAL = 100                           # 2026-12-04 信哥定的半年目標：養出 100 位固定在讀的人
+LOYAL_SHARE = 0.5                          # 近 30 天打開過一半以上的信＝固定在讀
+
+
+def reader_core(api, base: str, emailed: int) -> dict | None:
+    """固定在讀／這個月有讀／訂閱總數。只加總人數，不保留也不印任何訂閱者個資。失敗回 None，不影響報表。"""
+    fields = ["num_unique_email_posts_seen_last_30d", "num_unique_web_posts_seen_last_30d"]
+    total = active = loyal = 0
+    need = max(2, round(emailed * LOYAL_SHARE))
+    try:
+        for off in range(0, 5000, 50):
+            r = api._session.post(f"{base}/api/v1/subscriber-stats", timeout=40, json={
+                "filters": {"order_by_desc_nulls_last": "subscription_created_at"},
+                "limit": 50, "offset": off, "fields": fields}).json()
+            subs = r.get("subscribers") or []
+            for s in subs:
+                mail, web = (s.get(k) or 0 for k in fields)
+                total += 1
+                active += 1 if mail + web > 0 else 0
+                loyal += 1 if max(mail, web) >= need else 0
+            if len(subs) < 50:
+                break
+    except Exception as exc:
+        print(f"[Stats] ⚠️ 讀不到訂閱者活躍度：{str(exc)[:100]}")
+        return None
+    return {"total": total, "active": active, "loyal": loyal, "need": need, "emailed": emailed} if total else None
+
+
+def core_lines(core: dict | None, *, today: datetime | None = None, path: Path | None = None) -> list[str]:
+    """報表最上面那一段，並把每天的人數記進 loyal_history.json，之後才看得出有沒有變多。"""
+    if not core:
+        return ["", "## 鐵粉", "- 這次讀不到訂閱者活躍度"]
+    path = path or OUT / "loyal_history.json"
+    day = f"{today or datetime.now(TW):%Y-%m-%d}"
+    try:
+        hist = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        hist = []
+    before = next((h for h in reversed(hist) if h["date"] <= f"{(today or datetime.now(TW)) - timedelta(days=28):%Y-%m-%d}"), None)
+    hist = [h for h in hist if h["date"] != day] + [{"date": day, **core}]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(hist[-400:], ensure_ascii=False, indent=1), encoding="utf-8")
+    trend = f"（四週前 {before['loyal']} 位）" if before else ""
+    return ["", f"## 鐵粉（目標 {LOYAL_GOAL} 位）",
+            f"- 固定在讀：{core['loyal']} 位{trend}｜近 30 天寄了 {core['emailed']} 封，讀過 {core['need']} 篇以上才算",
+            f"- 這個月至少讀過一篇：{core['active']} 位｜訂閱總數 {core['total']} 位"]
+
+
 def summarize(group: list[dict]) -> str:
     def mean(key):
         xs = [p[key] for p in group if isinstance(p.get(key), (int, float))]
@@ -147,8 +195,9 @@ def main() -> int:
     since = datetime.now(TW) - timedelta(days=30)
     recent = [r for r in rows if r["when"] >= since]
     lines = [f"# Substack 成效報表 {datetime.now(TW):%Y-%m-%d}", "",
-             f"訂閱名單（最近一篇寄出）：{rows[0].get('sent') if rows else '—'} 人", "",
-             "## 近 30 天，按專欄"]
+             f"訂閱名單（最近一次寄信）：{next((r['sent'] for r in rows if r.get('sent')), '—')} 人"]
+    lines += core_lines(reader_core(api, base, sum(1 for r in recent if (r.get("sent") or 0) >= 50)))
+    lines += ["", "## 近 30 天，按專欄"]
     by_col = defaultdict(list)
     for r in recent:
         by_col[r["column"]].append(r)

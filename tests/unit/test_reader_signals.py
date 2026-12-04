@@ -304,3 +304,38 @@ def test_company_sources_are_not_dropped_for_missing_legal_suffix():
     assert _names_subject("Apple Inc.", page) and _names_subject("Procter & Gamble", "Procter & Gamble said " * 3)
     assert _names_subject("Walt Disney Company (The)", "Walt Disney parks, Walt Disney films, Walt Disney+")
     assert not _names_subject("Apple Inc.", "pineapple pineapple pineapple")        # 要整個字
+
+
+def _load_stats_report():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("ssr2", Path(compose._REPO_ROOT) / "scripts" / "substack_stats_report.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_reader_core_counts_people_only_and_tracks_history(tmp_path):
+    """2026-12-04 半年目標：100 位固定在讀的人。報表只留人數，不留個資。"""
+    ssr = _load_stats_report()
+    mail, web = "num_unique_email_posts_seen_last_30d", "num_unique_web_posts_seen_last_30d"
+    people = ([{mail: 12, web: 0, "user_email_address": "a@x"}] * 3 + [{mail: 1, web: 0}] * 5 + [{mail: 0, web: 9}] * 2
+              + [{mail: 0, web: None}] * 47)
+
+    class R:
+        def __init__(self, rows): self.rows = rows
+        def json(self): return {"subscribers": self.rows}
+
+    class S:
+        def post(self, _u, json=None, timeout=None): return R(people[json["offset"]:json["offset"] + json["limit"]])
+
+    api = type("A", (), {"_session": S()})()
+    core = ssr.reader_core(api, "https://x", 13)
+    assert core == {"total": 57, "active": 10, "loyal": 5, "need": 6, "emailed": 13}      # 網站／App 讀的也算
+    h = tmp_path / "h.json"
+    ssr.core_lines(core, today=datetime(2026, 12, 4, tzinfo=TW), path=h)
+    lines = ssr.core_lines({**core, "loyal": 9}, today=datetime(2027, 1, 4, tzinfo=TW), path=h)
+    assert any("固定在讀：9 位（四週前 5 位）" in x for x in lines)
+    assert "@" not in h.read_text(encoding="utf-8")
+    broken = type("A", (), {"_session": None})()
+    assert ssr.reader_core(broken, "https://x", 13) is None and "讀不到" in ssr.core_lines(None)[-1]

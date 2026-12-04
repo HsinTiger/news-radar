@@ -308,6 +308,10 @@ def notify(title: str, message: str) -> None:
 
 def publish_note(cand, url: str) -> None:
     """文章發布後配一則 Substack Notes：能接上今天的時事就接；開了自動貼就貼，否則寄信請主編貼。"""
+    if os.getenv("SUBSTACK_NOTES_AUTOPOST") == "off":
+        # 2026-12-04：自動貼的 21 則總共 4 個讚。改成每天中午備好草稿，由主編自己改、自己發。
+        print("[Notes] 自動 Notes 已停用，改由每天中午的草稿")
+        return
     from src.notify import notify_note_ready
     from substack_radar import notes_desk
 
