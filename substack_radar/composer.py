@@ -1688,6 +1688,7 @@ async def compose_substack_article(
     social_reach: Any = None,
     temperature: float = 0.4,
     fb_brief: str = "",
+    story_brief: str = "",
 ) -> Optional[SubstackDraft]:
     """產出單篇 Substack 長文草稿。
 
@@ -1727,6 +1728,8 @@ async def compose_substack_article(
         return None
     if fb_brief:
         prompt = f"{prompt}\n\n{fb_brief}"
+    if story_brief:
+        prompt = f"{prompt}\n\n{story_brief}"
 
     backends = _resolve_backends()
     result = await call_for_json(

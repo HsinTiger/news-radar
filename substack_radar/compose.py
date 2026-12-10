@@ -2937,6 +2937,20 @@ async def _run_inner(args: argparse.Namespace) -> int:
         print(f"[FBFollow] ⚠️ FB 區塊略過：{exc}")
         fb_brief = ""
 
+    # 故事組（2026-12-10 主編：陪伴感與思考的摩擦力；每篇自己舉一反三找真實故事）
+    story_brief, _stories = "", None
+    try:
+        from substack_radar import story_team
+        _story_q = (getattr(research_brief, "core_question", "") if research_brief else "") \
+            or source.get("reader_question") or raw_title
+        story_brief, _stories = await asyncio.to_thread(lambda: story_team.brief_for(_story_q, raw_title))
+        if _stories is not None:
+            source["story_team"] = {"question": _story_q, "cards": len(_stories.cards),
+                                    "who": [c.who for c in _stories.cards]}
+    except Exception as exc:
+        print(f"[StoryTeam] ⚠️ 故事組略過：{exc}")
+        story_brief, _stories = "", None
+
     # 2) Final writer. Deep modes receive the digest/evidence pack, not the full
     # transcript again; Daily modes retain the direct single-pass path.
     draft = await compose_substack_article(
@@ -2951,6 +2965,7 @@ async def _run_inner(args: argparse.Namespace) -> int:
         research_sources=research_sources,
         social_reach=social_reach,
         fb_brief=fb_brief,
+        story_brief=story_brief,
     )
     if draft is None:
         print("[ERROR] LLM total failure. Aborting.")
@@ -3160,6 +3175,11 @@ async def _run_inner(args: argparse.Namespace) -> int:
         if desk.get("note"):
             # Substack Notes 草稿（2026-11-13）：站內是唯一有帶進訂閱的來源，每篇備一則讓主編貼
             (local_dir / "substack_note.txt").write_text(desk["note"] + "\n", encoding="utf-8")
+    try:
+        from substack_radar import story_team
+        used_reports = list(used_reports) + story_team.cited_sources(_stories, draft.body_markdown)
+    except Exception as exc:
+        print(f"[StoryTeam] ⚠️ 取材沒加上故事來源：{exc}")
     sources_md = _sources_block(source_title=source.get("title"), source_url=source_url, reports=used_reports,
                                 article=draft.body_markdown)
     header_md = _column_header(draft.title, source_title=source.get("title"), source_url=source_url,
