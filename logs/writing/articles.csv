@@ -67,3 +67,5 @@ date,time,run,column,title,minutes,writer,auditor,review_rounds,rewrites,passed,
 2026-12-05,04:49,2026-12-05 04:00 company,賺錢有道,為什麼我還不信福特已經見底？（上）｜賺錢有道,48.7,antigravity_cli · 模型 Gemini 4 Neon (XHigh),glm-5.3-flash,3,1,Y,227891236,0,2
 2026-12-06,04:37,2026-12-06 04:00 company,賺錢有道,你以為福特最壞的時候過了嗎？（下）｜賺錢有道,37.1,antigravity_cli · 模型 Gemini 4 Neon (XHigh),glm-5.3-flash,3,0,Y,228015565,0,16
 2026-12-09,04:18,2026-12-09 04:00 podcast,吹牛免稅,你的硬體股扛得住 AI 降速嗎？｜吹牛免稅,18.0,antigravity_cli · 模型 Gemini 4 Neon (High),glm-5.3-flash,3,0,Y,228465288,0,7
+2026-12-10,04:18,2026-12-10 04:00 podcast/ai,智取未來,我不再光看 AI 訂單就安心了｜智取未來,17.9,antigravity_cli · 模型 Gemini 4 Neon (High),glm-5.3-flash,3,0,Y,228624461,0,14
+2026-12-10,10:57,2026-12-10 10:42 morning,Hsin選觀點,你現在硬撐的代價付得起嗎？｜Hsin選觀點,14.8,antigravity_cli · 模型 Gemini 4 Neon (High),glm-5.3-flash,3,0,Y,228663270,0,14
