@@ -78,3 +78,9 @@ def test_chosen_positioning_and_styles_reach_the_right_columns(monkeypatch):
     assert "收信人是「領薪水、想翻身的你」" in hsin
     assert "來賓、他講到的人，或故事組找到的人" in podcast
     assert "跟著一個人或一個團隊走" in ai
+
+
+def test_ai_column_ties_back_to_the_salaried_reader(monkeypatch):
+    """主編 2026-12-10 選：週四智取未來照寫 AI，但每篇扣回領薪水的你。"""
+    ai = _system("podcast", monkeypatch, "ai")
+    assert "扣回領薪水的你" in ai and "這會怎麼改變領薪水的你" in ai

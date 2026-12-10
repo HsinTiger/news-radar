@@ -195,3 +195,11 @@ def test_auto_notes_can_be_switched_off(monkeypatch, capsys):
     monkeypatch.setenv("SUBSTACK_NOTES_AUTOPOST", "off")
     dp.publish_note(dp.Candidate(dp.DRAFTS_DIR / "nope", {}, dp.PODCAST, "h", "1", ""), "https://x")   # 不貼、不寄信、不叫模型
     assert "已停用" in capsys.readouterr().out
+
+
+def test_routine_posts_move_to_the_evening_slot_from_dec_22():
+    """主編 2026-12-10 選：12/22 起改 17:00 寄（一天仍只有一個寄出時段）。"""
+    from datetime import date as _d
+    assert dp.send_arm(_d(2026, 12, 21)) == "morning"
+    assert dp.send_arm(_d(2026, 12, 22)) == "evening"
+    assert dp.send_arm(_d(2027, 1, 8)) == "evening"

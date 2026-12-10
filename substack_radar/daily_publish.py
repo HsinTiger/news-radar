@@ -351,9 +351,14 @@ def production_running() -> bool:
 # 不能當結論。兩組的寫稿完全相同（04:00 寫一次），只差寄出時間：ISO 單數週早上 07:30、
 # 雙數週傍晚 17:00。各只有一個時段、沒有補發。實驗外一律早上。
 SEND_EXPERIMENT = (date(2026, 10, 19), date(2026, 11, 15))
+# 2026-12-10 主編選：「一週 3 封」測到 12/22，之後例行文章改傍晚 17:00 寄，試兩週再比每封開信人數
+# （中午以後寄的信每封多約一成的人打開，但樣本小）。仍是一天一個寄出時段，07:30 那輪不寄。
+EVENING_SEND_FROM = date(2026, 12, 22)
 
 
 def send_arm(day: date) -> str:
+    if day >= EVENING_SEND_FROM:
+        return "evening"
     start, end = SEND_EXPERIMENT
     if start <= day <= end and day.isocalendar()[1] % 2 == 0:
         return "evening"
