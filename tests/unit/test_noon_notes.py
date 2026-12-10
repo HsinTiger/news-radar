@@ -163,3 +163,10 @@ def test_default_poster_sends_no_link(private, monkeypatch):
     monkeypatch.setattr(notes_desk, "post_note", lambda text, link, **kw: calls.append((text, link)) or "https://u")
     assert nn.post(DAY) == "https://u"
     assert calls == [(GOOD, "")]
+
+
+def test_notes_are_written_as_me_and_my_ai_colleague(private):
+    """2026-12-10 主編選定 Notes 寫法：「我和 AI 同事」的真實問答。"""
+    note = GOOD.replace("我的 AI 同事拿這句回來問我", "有人拿這句回來問我")
+    assert any("AI 同事" in i for i in nn.check(note, nn.material(DAY, NOON)))
+    assert nn.check(GOOD, nn.material(DAY, NOON)) == []

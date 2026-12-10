@@ -66,3 +66,15 @@ def test_takeaway_phrases_are_flagged_and_subhead_advice_no_longer_demands_concl
     labels = "# 主標\n\n昨天下午三點，我打開終端機。\n\n## 成本\n\n他說很貴。\n\n## 風險\n\n他說很險。\n"
     advice = [i["建議改法"] for i in style_feedback(labels) if "小標像標籤" in i["問題"]]
     assert advice and "結論" not in advice[0].replace("不必在小標就下結論", "")
+
+
+def test_chosen_positioning_and_styles_reach_the_right_columns(monkeypatch):
+    """2026-12-10 主編在對話框選定：主攻錢與人生選擇、主打陪伴讀者；週日書信體、週一四故事型非虛構。"""
+    hsin = _system("morning", monkeypatch, "hsin")
+    podcast = _system("podcast", monkeypatch)
+    ai = _system("podcast", monkeypatch, "ai")
+    for system in (hsin, podcast, ai):
+        assert "陪伴讀者" in system and "領薪水、想翻身的人" in system
+    assert "收信人是「領薪水、想翻身的你」" in hsin
+    assert "來賓、他講到的人，或故事組找到的人" in podcast
+    assert "跟著一個人或一個團隊走" in ai
