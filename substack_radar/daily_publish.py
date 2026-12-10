@@ -2,6 +2,9 @@
 
 規則
 ----
+- 2026-12-10 現行：只有週一「吹牛免稅」、週四「智取未來」自動寫、自動發並寄信；其他天不寫不發。
+  主編的觀點文（Hsin選觀點）不排固定日子，他即興發，點頭（.flagship.json approved）當天就發。
+  賺錢有道（公司分析）12-09 起停寫。以下是 10-15 起的原始規則：
 - 週一～週五發「吹牛免稅」（Podcast 精選），週六、日發「賺錢有道」（公司分析）。
 - 稿子來自當天早上 06:00／06:30 的排程（scripts/substack_editorial_worker.sh）。
   當天沒有符合的稿子時：週末改發當天的 Podcast；平日改發前一天沒發出去的 Podcast；
@@ -44,7 +47,7 @@ PUB_HOME = "https://hsin73.substack.com"
 
 PODCAST, COMPANY = "吹牛免稅", "賺錢有道"
 AI_COLUMN = "智取未來"          # 週二、四（2026-10-18）
-EMAIL_DAYS_DEFAULT = "0,3"       # 星期幾發文並寄信（0=週一）。2026-12-09 主編選 A：週一吹牛免稅、週四智取未來，週日只發點頭的主打。SUBSTACK_EMAIL_DAYS=all 可改回天天寫天天寄
+EMAIL_DAYS_DEFAULT = "0,3"       # 星期幾發文並寄信（0=週一）。2026-12-09 主編選 A：週一吹牛免稅、週四智取未來；12-10 主編：其餘他即興發（點頭的觀點文當天就發）。SUBSTACK_EMAIL_DAYS=all 可改回天天寫天天寄
 FLAGSHIP_PATH = DRAFTS_DIR / ".flagship.json"   # {日期: {draft_id, folder, title, approved}}，主編點頭才寫 approved
 WAIT_FOR_PRODUCTION_S = int(os.getenv("DAILY_PUBLISH_WAIT_S", str(45 * 60)))
 FACT_FAIL_MARK = "[品質迴圈未通過]"
@@ -401,7 +404,7 @@ def run(day: date, *, dry_run: bool = False) -> int:
     load_dotenv(REPO / ".env", override=True)
     if not should_email(day):
         print(f"[DailyPublish] 今天（週{'一二三四五六日'[day.weekday()]}）不是發文日，不發例行文章"
-              "（2026-12-09 起只發會寄信的那幾篇；週日主打另外看主編有沒有點頭）")
+              "（2026-12-09 起只發會寄信的那幾篇；主編的觀點文另外看有沒有點頭）")
         return 0
     ledger = _load_ledger()
     key = day.isoformat()
@@ -555,9 +558,9 @@ def publish_flagship(day: date, *, api=None, dry_run: bool = False) -> str | Non
     if not (ledger.get(key) or {}).get("publish_attempted_at") and not still_on_substack(api, cand):
         print("[Flagship] 這篇已經被刪掉或發布過，不發")
         return None
-    url = publish(api, cand, ledger, key, "主編點頭的週日主打", email=True)
+    url = publish(api, cand, ledger, key, "主編點頭的觀點文", email=True)
     print(f"[Flagship] {'✅ 已發布並寄信：' + url if url else '⚠️ 已送出，但還查不到公開網址'}")
-    notify("週日主打發出去了" if url else "週日主打需要你看一下", str(entry.get("title") or ""))
+    notify("觀點文發出去了" if url else "觀點文需要你看一下", str(entry.get("title") or ""))
     return url
 
 
@@ -587,7 +590,7 @@ def main(argv=None) -> int:
         publish_flagship(day, dry_run=args.dry_run)
     except Exception as exc:
         print(f"[Flagship] ⚠️ 主打沒發成（例行文章不受影響）：{str(exc)[:160]}")
-        notify("週日主打需要你看一下", "發布時出錯，請到 Substack 確認")
+        notify("觀點文需要你看一下", "發布時出錯，請到 Substack 確認")
     return code
 
 

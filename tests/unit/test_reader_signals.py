@@ -152,6 +152,24 @@ def test_weekly_report_detrends_and_skips_unsettled_posts():
     assert "太新" not in scored and "名單太小" not in scored
 
 
+def test_column_rates_ignore_posts_that_were_not_emailed():
+    """2026-12-10：只上網站的兩篇（開信率 0）混進平均，賺錢有道從 17.6% 被算成 11.8%。"""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("ssr", Path(compose._REPO_ROOT) / "scripts" / "substack_stats_report.py")
+    ssr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ssr)
+    mailed = [{"sent": 156, "open_rate": 0.18, "engagement_rate": 0.04, "shares": 1} for _ in range(4)]
+    web_only = [{"sent": 0, "open_rate": 0, "engagement_rate": 0, "shares": 0} for _ in range(2)]
+    line = ssr.summarize(mailed + web_only)
+    assert line.startswith("6 篇（有寄信 4 篇）")
+    assert "開信率（參考）18.0%" in line and "參與率 4.0%" in line
+    assert "分享 4" in line                                       # 加總類照舊算全部
+    assert ssr.summarize(mailed).startswith("4 篇｜")              # 全部都有寄就不多寫
+    assert "開信率（參考）—" in ssr.summarize(web_only)
+
+
 def test_fb_show_check_accepts_names_without_initials_or_generic_words():
     """2026-11-20：節目是「Peter H. Diamandis」，FB 貼文寫「Peter Diamandis」被判沒點名，整篇沒發。"""
     from substack_radar.fb_follow import show_named

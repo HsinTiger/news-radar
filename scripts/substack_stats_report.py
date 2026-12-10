@@ -157,12 +157,19 @@ def core_lines(core: dict | None, *, today: datetime | None = None, path: Path |
             f"- 這個月至少讀過一篇：{core['active']} 位｜訂閱總數 {core['total']} 位"]
 
 
+MIN_SENT_FOR_RATES = 50   # 只上網站、沒寄信的文章，Substack 回的開信率是 0。拿去平均會把專欄算低
+                          # （2026-12-10：賺錢有道有寄信的 4 篇平均 17.6%，混進 12/5、12/6 兩篇沒寄的被算成 11.8%）
+
+
 def summarize(group: list[dict]) -> str:
+    mailed = [p for p in group if (p.get("sent") or 0) >= MIN_SENT_FOR_RATES]
+
     def mean(key):
-        xs = [p[key] for p in group if isinstance(p.get(key), (int, float))]
+        xs = [p[key] for p in mailed if isinstance(p.get(key), (int, float))]
         return f"{st.mean(xs):.1%}" if xs else "—"
     tot = lambda key: sum(p.get(key) or 0 for p in group)
-    return (f"{len(group)} 篇｜參與率 {mean('engagement_rate')}｜開信率（參考）{mean('open_rate')}｜"
+    count = f"{len(group)} 篇" + (f"（有寄信 {len(mailed)} 篇）" if len(mailed) != len(group) else "")
+    return (f"{count}｜參與率 {mean('engagement_rate')}｜開信率（參考）{mean('open_rate')}｜"
             f"新訂閱 {tot('signups')}｜退訂 {tot('unsubscribes')}｜分享 {tot('shares')}｜"
             f"看完 {tot('subscribers_finished_post')}")
 
