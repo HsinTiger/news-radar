@@ -154,9 +154,10 @@ def test_final_writer_prompt_filters_research_instead_of_dumping_it() -> None:
     assert "不是要全數塞進正文" in prompt
     assert "只保留會改變讀者理解或作者判斷的證據" in prompt
     assert "資訊價值閘門" in prompt
-    assert "新證據、必要的因果步驟、最強反方、必要定義或讀者後果" in prompt
+    # 2026-12-10：故事和例子也算資訊價值（主編：要有陪伴感、要有思考的摩擦力）
+    assert "新證據、一個讓讀者看見的故事或例子、必要的因果步驟、最強反方、必要定義或讀者後果" in prompt
     assert "支持同一件事的來源合併呈現" in prompt
-    assert "刪掉一段仍不影響論證" in prompt
+    assert "刪掉一段既不影響論證，也不少掉讀者跟著想的那一步" in prompt
 
 
 def test_final_writer_builds_an_internal_claim_evidence_map() -> None:

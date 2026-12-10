@@ -1445,6 +1445,15 @@ def append_footer_block(*, article_md_path: Path) -> None:
     print("[Footer] ✅ reader-facing tagline + subscribe CTA appended")
 
 
+def with_key_points(header_md: str, key_points) -> str:
+    """開頭的「30 秒看重點」預設不放（2026-12-10 主編：「不要急著把 takeaway 給讀者」；標題台照常跑）。
+    要放回來：.env 設 SUBSTACK_KEY_POINTS=1。"""
+    if key_points and os.getenv("SUBSTACK_KEY_POINTS", "0") == "1":
+        from substack_radar.headline_desk import key_points_block
+        return header_md + key_points_block(key_points)
+    return header_md
+
+
 def render_substack_cover(
     *,
     title: str,
@@ -3155,9 +3164,7 @@ async def _run_inner(args: argparse.Namespace) -> int:
                                 article=draft.body_markdown)
     header_md = _column_header(draft.title, source_title=source.get("title"), source_url=source_url,
                                series_part=source.get("series_part"))
-    if key_points:
-        from substack_radar.headline_desk import key_points_block
-        header_md += key_points_block(key_points)
+    header_md = with_key_points(header_md, key_points)
     article_md = write_article_substack_md(local_dir, draft, sources_block=sources_md, column_header=header_md)
     # 公司稿附一張財報趨勢圖（2026-10-17，對標曼報 Pro：每篇都有附來源的圖）。畫不出來就照常發。
     _fin = source_fin_data

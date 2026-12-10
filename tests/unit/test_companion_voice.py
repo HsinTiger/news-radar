@@ -1,0 +1,68 @@
+"""2026-12-10 主編：「我們的文章一直有一種很想要急著下結論，很想要急著把 takeaway 給讀者的那種感覺。但不要……
+我們的文章應該是要有陪伴感，要有思考的過程，要有那個摩擦力在裡面。」
+
+守住三件事：每個專欄都讀得到新的寫作原則、舊的「交一把尺／先給結論句」不會回來、開頭不再放 30 秒重點。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from substack_radar import compose, composer
+from substack_radar.style_gate import style_feedback
+
+CONFIG = Path(composer.__file__).resolve().parent / "config"
+
+
+def _system(mode, monkeypatch, column=None):
+    if column:
+        monkeypatch.setenv("SUBSTACK_COLUMN", column)
+    else:
+        monkeypatch.delenv("SUBSTACK_COLUMN", raising=False)
+    profile = composer.resolve_editorial_profile(mode, override="weekly" if column == "hsin" else None)
+    return composer._build_system_instruction(profile)
+
+
+def test_every_column_reads_the_companionship_rules(monkeypatch):
+    for mode, column in (("podcast", None), ("podcast", "ai"), ("company", None), ("morning", "hsin")):
+        system = _system(mode, monkeypatch, column)
+        assert "陪伴感與思考的摩擦力" in system, (mode, column)
+        for habit in ("往返", "找證據、找故事", "認同與投射", "不急著下結論", "故事和例子必須真實"):
+            assert habit in system, (mode, column, habit)
+        assert "結尾不收成重點" in system or "停在" in system, (mode, column)
+
+
+def test_no_column_still_asks_for_a_ruler_or_a_takeaway():
+    for path in CONFIG.glob("editorial_*.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "一把尺" not in text, path.name
+        assert "值得帶走的判斷" not in text, path.name
+
+
+def test_writer_prompt_lets_stories_come_before_conclusions(monkeypatch):
+    from tests.unit.test_substack_research_writer_contract import _brief, _sources
+
+    monkeypatch.delenv("SUBSTACK_COLUMN", raising=False)
+    profile = composer.resolve_editorial_profile("podcast")
+    prompt = composer._build_user_prompt(raw_title="x", raw_content="y", mode="podcast", topic_category="ai_model",
+                                         editorial_note="", profile=profile,
+                                         research_brief=_brief(), research_sources=_sources())
+    assert "先給結論句" not in prompt and "你的大方向判斷是什麼" not in prompt
+    assert "先讓讀者看到一個故事、場景或證據" in prompt
+    assert "一個讓讀者看見的故事或例子" in prompt              # 故事段落不會被資訊價值閘門刪掉
+    assert "不帶數字、不引台詞，不拿來當證據" in prompt         # 素材外的故事只能當類比
+
+
+def test_quick_points_box_is_off_unless_switched_on(monkeypatch):
+    points = ["第一點", "第二點", "第三點"]
+    monkeypatch.delenv("SUBSTACK_KEY_POINTS", raising=False)
+    assert compose.with_key_points("HEADER\n\n", points) == "HEADER\n\n"
+    monkeypatch.setenv("SUBSTACK_KEY_POINTS", "1")
+    assert "30 秒看重點" in compose.with_key_points("HEADER\n\n", points)
+    assert compose.with_key_points("HEADER\n\n", []) == "HEADER\n\n"
+
+
+def test_takeaway_phrases_are_flagged_and_subhead_advice_no_longer_demands_conclusions():
+    body = "# 主標\n\n昨天下午三點，我打開終端機。\n\n一句話總結，這件事就是成本。\n"
+    assert any("一句話總結" in str(i) for i in style_feedback(body))
+    labels = "# 主標\n\n昨天下午三點，我打開終端機。\n\n## 成本\n\n他說很貴。\n\n## 風險\n\n他說很險。\n"
+    advice = [i["建議改法"] for i in style_feedback(labels) if "小標像標籤" in i["問題"]]
+    assert advice and "結論" not in advice[0].replace("不必在小標就下結論", "")

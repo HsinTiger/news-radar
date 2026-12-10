@@ -25,7 +25,9 @@ def test_every_column_gets_the_thinking_habits_and_no_benchmark_name(monkeypatch
     for mode, column in (("podcast", None), ("podcast", "ai"), ("company", None), ("morning", "hsin")):
         system = _system(mode, monkeypatch, column)
         assert "曼報" not in system and "Manny" not in system, (mode, column)
-        assert "那句「可是……」" in system and "一把尺" in system and "讀者心裡那個問題" in system
+        assert "那句「可是……」" in system and "讀者心裡那個問題" in system
+        # 2026-12-10 主編：陪伴感與思考的摩擦力取代「結尾交出一把尺」
+        assert "思考的摩擦力" in system and "不急著下結論" in system and "一把尺" not in system
         # 這兩句會讓寫手在正文記帳，已經拿掉
         assert "沒有的證據就寫「查不到」" not in system
         assert "「這一項我查不到可靠數字，所以下面的推論只到這裡為止」比任何修辭" not in system
@@ -56,7 +58,7 @@ def test_earnings_checklist_only_reaches_company_articles(monkeypatch):
     assert "財報拆解檢查清單" not in deep("podcast")
     assert "財報拆解檢查清單" in deep("company")
     assert "最後留一個本文特有的具體回信問題" not in deep("podcast")
-    assert "結尾交出一把尺" in deep("podcast")
+    assert "結尾不收成重點" in deep("podcast") and "結尾交出一把尺" not in deep("podcast")
 
 
 HEDGY = (
