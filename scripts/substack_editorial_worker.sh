@@ -17,6 +17,42 @@ case "$PROFILE" in
   *) echo "usage: $0 podcast-first|podcast-second|ai-first|weekly|podcast-batch"; exit 2 ;;
 esac
 
+# 2026-12-09 主編選 A：一週只發會寄信的那幾篇（週一吹牛免稅、週四智取未來、週日主打）。
+# 不是發文日就不寫稿，省額度。判斷只看 substack_radar.daily_publish.should_email（SUBSTACK_EMAIL_DAYS；=all 改回天天寫天天寄）。
+# 判斷本身出錯就照常寫（fail open），不會因為這段讓該寫的日子沒稿。要硬寫：FORCE_WRITE=1。
+_gate_repo="${LOCAL_REPO:-$HOME/news_radar}"
+if [ "${FORCE_WRITE:-0}" != "1" ] && [ -x "$_gate_repo/.venv/bin/python" ]; then
+  (cd "$_gate_repo" && "$_gate_repo/.venv/bin/python" -c '
+import sys
+from datetime import date
+from dotenv import load_dotenv
+load_dotenv(".env", override=True)
+sys.path.insert(0, ".")
+from substack_radar.daily_publish import should_email
+sys.exit(0 if should_email(date.today()) else 10)
+')
+  _gate_rc=$?
+  if [ "$_gate_rc" = "10" ]; then
+    echo "[editorial] $(date '+%F %T') 今天不是發文日（SUBSTACK_EMAIL_DAYS），不寫稿。要硬寫：FORCE_WRITE=1"
+    exit 0
+  fi
+  [ "$_gate_rc" != "0" ] && echo "[editorial] ⚠️ 判斷發文日失敗（exit ${_gate_rc}），照常寫稿"
+fi
+
+# 2026-12-08：12-07、12-08 連兩天 04:00 解析不到 github.com／substack.com，寫稿當場 crash、當天沒稿。
+# 開工前先等網路回來：每分鐘試一次，最多等 NET_WAIT_MINUTES 分鐘；等不到就照舊往下跑，原本的錯誤與通知照常發生。
+NET_WAIT_MINUTES="${NET_WAIT_MINUTES:-90}"
+net_ok() {
+  /usr/bin/curl -sI --max-time 8 https://github.com >/dev/null 2>&1 &&
+    /usr/bin/curl -sI --max-time 8 https://substack.com >/dev/null 2>&1
+}
+for _net_try in $(seq 1 "$NET_WAIT_MINUTES"); do
+  net_ok && break
+  [ "$_net_try" = "1" ] && echo "[editorial] $(date '+%F %T') 網路還沒通（github／substack 連不上），每分鐘重試，最多等 ${NET_WAIT_MINUTES} 分鐘"
+  sleep 60
+done
+net_ok && [ "${_net_try:-1}" != "1" ] && echo "[editorial] $(date '+%F %T') 網路回來了（第 ${_net_try} 分鐘），開工"
+
 REPO="${REPO:-HsinTiger/news-radar}"
 LOCAL_REPO="${LOCAL_REPO:-$HOME/news_radar}"
 PY="$LOCAL_REPO/.venv/bin/python"

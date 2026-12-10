@@ -44,7 +44,7 @@ PUB_HOME = "https://hsin73.substack.com"
 
 PODCAST, COMPANY = "吹牛免稅", "賺錢有道"
 AI_COLUMN = "智取未來"          # 週二、四（2026-10-18）
-EMAIL_DAYS_DEFAULT = "1,3"       # 星期幾寄信（0=週一）。SUBSTACK_EMAIL_DAYS=all 可改回天天寄
+EMAIL_DAYS_DEFAULT = "0,3"       # 星期幾發文並寄信（0=週一）。2026-12-09 主編選 A：週一吹牛免稅、週四智取未來，週日只發點頭的主打。SUBSTACK_EMAIL_DAYS=all 可改回天天寫天天寄
 FLAGSHIP_PATH = DRAFTS_DIR / ".flagship.json"   # {日期: {draft_id, folder, title, approved}}，主編點頭才寫 approved
 WAIT_FOR_PRODUCTION_S = int(os.getenv("DAILY_PUBLISH_WAIT_S", str(45 * 60)))
 FACT_FAIL_MARK = "[品質迴圈未通過]"
@@ -65,9 +65,10 @@ def plan_for(day: date) -> list[tuple[date, str]]:
 
 
 def should_email(day: date) -> bool:
-    """這天的例行文章要不要寄給訂閱者（不寄的仍會上網站與 App）。
+    """這天要不要發例行文章並寄給訂閱者。不是這幾天就不寫也不發（寫稿排程用同一個判斷）。
 
-    2026-12-04：每篇不重複開信人數 10 月約 38 → 11 月底約 28，156 位訂閱者有 95 位近 30 天沒開過信。"""
+    2026-12-04：每篇不重複開信人數 10 月約 38 → 11 月底約 28，156 位訂閱者有 95 位近 30 天沒開過信。
+    2026-12-09：只上網站不寄信的文章每篇只有 1 次瀏覽（12-05、12-06），所以不寄的日子乾脆不發。"""
     raw = os.getenv("SUBSTACK_EMAIL_DAYS", EMAIL_DAYS_DEFAULT).strip().lower()
     if raw == "all":
         return True
@@ -393,6 +394,10 @@ def run(day: date, *, dry_run: bool = False) -> int:
     from dotenv import load_dotenv
 
     load_dotenv(REPO / ".env", override=True)
+    if not should_email(day):
+        print(f"[DailyPublish] 今天（週{'一二三四五六日'[day.weekday()]}）不是發文日，不發例行文章"
+              "（2026-12-09 起只發會寄信的那幾篇；週日主打另外看主編有沒有點頭）")
+        return 0
     ledger = _load_ledger()
     key = day.isoformat()
     if (ledger.get(key) or {}).get("post_url"):

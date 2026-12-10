@@ -132,13 +132,24 @@ def test_traces_that_survive_the_edit_block_publishing(tmp_path, monkeypatch):
     assert "prepublish" not in api.calls
 
 
-# ---------- 2026-12-04：一週只寄 3 封 ----------
-def test_only_tuesday_and_thursday_routine_posts_are_emailed(monkeypatch):
+# ---------- 2026-12-04：一週只寄 3 封；12-09 主編選 A：週一、週四＋週日主打 ----------
+def test_only_monday_and_thursday_routine_posts_go_out(monkeypatch):
     monkeypatch.delenv("SUBSTACK_EMAIL_DAYS", raising=False)
     week = [date(2026, 12, 7 + i) for i in range(7)]                       # 週一～週日
-    assert [dp.should_email(d) for d in week] == [False, True, False, True, False, False, False]
+    assert [dp.should_email(d) for d in week] == [True, False, False, True, False, False, False]
     monkeypatch.setenv("SUBSTACK_EMAIL_DAYS", "all")
     assert all(dp.should_email(d) for d in week)                           # 一個設定就能改回天天寄
+
+
+def test_non_publish_day_does_nothing_and_never_touches_substack(tmp_path, monkeypatch):
+    """不寄信的日子不發文（只上網站的文章每篇只有 1 次瀏覽），也不該連 Substack、不該寄失敗通知。"""
+    monkeypatch.setattr(dp, "REPO", tmp_path)                              # 沒有 .env，不讀真設定
+    monkeypatch.setenv("SUBSTACK_EMAIL_DAYS", "0,3")
+    monkeypatch.setattr(dp, "notify", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不該通知")))
+    import substack
+    monkeypatch.setattr(substack, "Api", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不該連 Substack")))
+    for d in (date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 11), date(2026, 12, 12), date(2026, 12, 13)):
+        assert dp.run(d) == 0
 
 
 class _SendApi(FakeApi):
