@@ -230,7 +230,8 @@ def test_asr_misheard_names_are_not_contradictions():
 
 
 LONG_LEAD = "".join(f"開場第 {n} 句交代一些背景，讓讀者慢慢進入情況。" for n in range(16))
-LEAD_DRAFT = LONG_LEAD + "\n\n## 第一個小標寫成一句完整的話\n\n第一段的內容一個字都不能動。" + PAD
+LEAD_DRAFT = (LONG_LEAD + "\n\n## 第一個小標寫成一句完整的話\n\n第一段的內容一個字都不能動。" + PAD
+              + "\n\n你會怎麼驗證一個會改自己的工具？直接回信跟我說。")   # 2026-12-11 起完整文章結尾要邀讀者回應
 
 
 def test_long_opening_is_fixed_by_rewriting_only_the_opening(monkeypatch):

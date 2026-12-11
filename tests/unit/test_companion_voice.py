@@ -84,3 +84,27 @@ def test_ai_column_ties_back_to_the_salaried_reader(monkeypatch):
     """主編 2026-12-10 選：週四智取未來照寫 AI，但每篇扣回領薪水的你。"""
     ai = _system("podcast", monkeypatch, "ai")
     assert "扣回領薪水的你" in ai and "這會怎麼改變領薪水的你" in ai
+
+
+def test_every_article_ends_by_inviting_the_reader_to_reply(monkeypatch):
+    """2026-12-11 主編選：每篇結尾都邀讀者回信或留言（近半年讚、留言幾乎都是 0）。問題要這篇才問得出來。"""
+    for mode, column in (("podcast", None), ("podcast", "ai"), ("company", None), ("morning", "hsin")):
+        system = _system(mode, monkeypatch, column)
+        assert "每篇結尾都邀讀者回應" in system and "大約三篇一次" not in system, (mode, column)
+    from tests.unit.test_substack_research_writer_contract import _brief, _sources
+
+    monkeypatch.delenv("SUBSTACK_COLUMN", raising=False)
+    profile = composer.resolve_editorial_profile("podcast")
+    prompt = composer._build_user_prompt(raw_title="x", raw_content="y", mode="podcast", topic_category="ai_model",
+                                         editorial_note="", profile=profile,
+                                         research_brief=_brief(), research_sources=_sources())
+    assert "請他直接回信或留言" in prompt and "不要固定用回信問題" not in prompt
+
+
+def test_style_check_flags_a_full_article_that_ends_without_asking():
+    story = "那天晚上我在部門聚餐聽到一句話，回家想了很久。" * 50     # 超過 1,000 字才算完整文章
+    flat = "# 主標\n\n" + story + "\n\n我現在還在想這件事，也許明年會有答案。\n"
+    asks = "# 主標\n\n" + story + "\n\n你第一份工作做了幾年才覺得自己不急了？直接回這封信跟我說。\n"
+    assert any("結尾沒有邀讀者回應" in i["問題"] for i in style_feedback(flat))
+    assert not any("結尾沒有邀讀者回應" in i["問題"] for i in style_feedback(asks))
+    assert not any("結尾沒有邀讀者回應" in i["問題"] for i in style_feedback("他用一把尺量了桌子。"))   # 短片段不檢查

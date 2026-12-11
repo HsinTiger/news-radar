@@ -54,6 +54,19 @@ def test_candidates_filter_column_fact_failures_and_already_published(tmp_path, 
     assert got == ["a"]
 
 
+def test_no_draft_message_names_the_real_reason(tmp_path, monkeypatch):
+    """2026-12-11：12/7、12/8 斷網沒寫出稿，通知卻寫「沒有通過審稿」。"""
+    monkeypatch.setattr(dp, "DRAFTS_DIR", tmp_path)
+    day = date(2026, 12, 14)
+    assert "沒有寫出稿子" in dp.why_nothing(day, dp.PODCAST) and "不是審稿沒過" in dp.why_nothing(day, dp.PODCAST)
+    _draft(tmp_path, "2026-12-14", "a", "別欄｜智取未來", "1")                       # 別的專欄不算
+    assert "沒有寫出稿子" in dp.why_nothing(day, dp.PODCAST)
+    _draft(tmp_path, "2026-12-14", "b", "數字有問題｜吹牛免稅", "2", warnings=["[品質迴圈未通過] E3"])
+    assert "沒通過審稿" in dp.why_nothing(day, dp.PODCAST)
+    _draft(tmp_path, "2026-12-14", "c", "沒推上去｜吹牛免稅", "")
+    assert "不能自動發" in dp.why_nothing(day, dp.PODCAST)
+
+
 def test_deleted_draft_counts_as_veto():
     class Api:
         def get_draft(self, _):

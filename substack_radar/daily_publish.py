@@ -144,6 +144,28 @@ def candidates(day: date, column: str, ledger: dict) -> list[Candidate]:
     return found
 
 
+def why_nothing(day: date, column: str) -> str:
+    """今天沒稿可發時，用一句白話講真正原因。
+
+    2026-12-11：12/7、12/8 是凌晨斷網、根本沒寫出稿子，通知卻寫「沒有通過審稿的稿子」，讓人往錯的方向查。"""
+    from substack_radar.fb_follow import split_column
+
+    metas = []
+    for meta_path in sorted((DRAFTS_DIR / day.isoformat()).glob("*/metadata.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if split_column(meta.get("title", ""))[0] == column:
+            metas.append(meta)
+    if not metas:
+        return (f"今天的{column}沒有寫出稿子，不是審稿沒過；多半是凌晨寫稿時斷網或程式出錯"
+                "（寫稿紀錄在 /tmp/news-radar-substack-*.out.log）")
+    if all(any(str(w).startswith(FACT_FAIL_MARK) for w in m.get("audit_warnings") or []) for m in metas):
+        return f"今天的{column}有寫出稿子，但沒通過審稿，不硬發；稿子還在 Substack 草稿匣"
+    return f"今天的{column}有稿子，但不能自動發（沒上傳到 Substack、被刪掉、已經發過，或是寫成了說明信）"
+
+
 def still_on_substack(api, cand: Candidate) -> bool:
     """草稿還在、而且還沒發過。被刪掉（404）＝主編否決。"""
     try:
@@ -455,14 +477,15 @@ def run(day: date, *, dry_run: bool = False) -> int:
                 chosen_plan = (plan_day, column, pool)
                 break
     if not chosen_plan:
-        print("[DailyPublish] 🛑 今天沒有可以發的稿子")
+        reason = why_nothing(day, plan[0][1])
+        print(f"[DailyPublish] 🛑 今天沒有可以發的稿子：{reason}")
         if not dry_run:
-            notify("今天沒有自動發文", "排程沒有產出可發的稿子，請看一下草稿匣")
+            notify("今天沒有自動發文", reason)
             try:
                 from src.notify import notify_substack_failure
                 notify_substack_failure(
                     mode="daily_publish",
-                    error_msg=f"{day.isoformat()} 沒有通過審稿的稿子，今天不自動發文（不硬發），請到 Substack 草稿匣確認",
+                    error_msg=f"{day.isoformat()} 今天不自動發文：{reason}",
                     extra_context={"今天的專欄": plan_for(day)[0][1], "草稿匣": "沒過的稿子還在草稿匣，看過覺得可以就手動發布"},
                 )
             except Exception:

@@ -3,6 +3,8 @@
 # Draft-only, never publish（發布由 substack_radar/daily_publish.py 在 07:30 負責）。
 #   2026-10-18 起一天只寫一篇（信哥：不再多寫備案稿），寫不好靠審稿退稿重寫＋當天重試：
 #   （2026-10-19 起每天只在 04:00 寫一次；審稿退稿最多 3 次，不過就留草稿並寄信，不重寫、不硬發）
+#   2026-12-11 起：一篇草稿都沒寫出來（斷網、當掉）而且當天傍晚才寄，就隔 90 分鐘自動補寫一次（見檔尾）
+#   2026-12-10 起只有週一（podcast-first）、週四（ai-first）是發文日，其他天被下面的閘門擋掉
 #   podcast-first   吹牛免稅（含抓新素材）：週一三五 04:00
 #   ai-first        智取未來（含抓 AI 來源池）：週二、四 04:00
 #   weekly          賺錢有道：週六、日 04:00
@@ -116,6 +118,33 @@ for meta in day.glob("*/metadata.json"):
         sys.exit(0)
 sys.exit(1)
 PYCHECK2
+}
+
+# 今天這個專欄有沒有「寫出過任何一篇」（不管有沒有通過審稿）。補寫只補完全沒稿的情況（2026-12-11）。
+any_column_draft_today() {
+  "$PY" - "$LOCAL_REPO/data/substack_drafts/$(date +%F)" "$1" <<'PYCHECK3'
+import json, sys, pathlib
+day, column = pathlib.Path(sys.argv[1]), sys.argv[2]
+for meta in day.glob("*/metadata.json"):
+    try:
+        title = str(json.loads(meta.read_text()).get("title", ""))
+    except Exception:
+        sys.exit(0)          # 讀不懂的草稿也算寫過，寧可不補
+    if title.endswith(f"｜{column}"):
+        sys.exit(0)
+sys.exit(1)
+PYCHECK3
+}
+
+# 今天是不是傍晚才寄（daily_publish.send_arm＝evening，12/22 起週一、週四都是）。判斷出錯就當不是，不補寫。
+evening_send_today() {
+  (cd "$LOCAL_REPO" && "$PY" -c '
+import sys
+from datetime import date
+sys.path.insert(0, ".")
+from substack_radar.daily_publish import send_arm
+sys.exit(0 if send_arm(date.today()) == "evening" else 1)
+') 2>/dev/null
 }
 
 cd "$LOCAL_REPO" 2>/dev/null || { echo "[editorial] repo missing: $LOCAL_REPO"; exit 3; }
@@ -259,6 +288,31 @@ fi
   --producer "mac_substack_editorial_${PROFILE}:$(hostname -s):$(date -u +%Y%m%dT%H%M%SZ)" \
   --lease-file "$LEASE_FILE"
 PUSH_EXIT=$?
+
+# 2026-12-11 主編選：凌晨沒寫出稿子（像 12/7、12/8 斷網，連一篇草稿都沒有）就過一陣子自動再寫一次，傍晚照常寄。
+# - 只補「完全沒稿」：寫出來但沒過審稿的不補（2026-10-19 主編定的：不重寫、不硬發）。
+# - 只在當天傍晚才寄時補（12/22 起）：早上 07:30 寄的日子，補寫完也趕不上。
+# - 最多補一次；補寫開工要早於 RETRY_LATEST_HOUR 點，才趕得上 17:00。
+RETRY_AFTER_MINUTES="${RETRY_AFTER_MINUTES:-90}"
+RETRY_LATEST_HOUR="${RETRY_LATEST_HOUR:-13}"
+case "$PROFILE" in
+  podcast-first) RETRY_COLUMN="吹牛免稅" ;;
+  ai-first) RETRY_COLUMN="智取未來" ;;
+  *) RETRY_COLUMN="" ;;
+esac
+if [ -n "$RETRY_COLUMN" ] && [ "$COMPOSE_EXIT" -ne 0 ] && [ "${WRITE_RETRY:-0}" != "1" ] \
+   && ! any_column_draft_today "$RETRY_COLUMN" && evening_send_today; then
+  _start_min=$(( 10#$(date +%H) * 60 + 10#$(date +%M) + RETRY_AFTER_MINUTES ))
+  if [ "$_start_min" -lt $(( RETRY_LATEST_HOUR * 60 )) ]; then
+    echo "[editorial] $(date '+%F %T') 今天的${RETRY_COLUMN}一篇草稿都沒寫出來，${RETRY_AFTER_MINUTES} 分鐘後自動再寫一次（傍晚照常寄）"
+    cleanup
+    LEASED=0; LOCAL_LOCKED=0; WANTED=0
+    sleep $(( RETRY_AFTER_MINUTES * 60 ))
+    export WRITE_RETRY=1
+    exec /bin/bash "$0" "$PROFILE"
+  fi
+  echo "[editorial] 今天的${RETRY_COLUMN}沒寫出稿子；補寫會趕不上 17:00，這次不補"
+fi
 
 if [ "$COMPOSE_EXIT" -ne 0 ] || [ "$PUSH_EXIT" -ne 0 ]; then
   exit 1

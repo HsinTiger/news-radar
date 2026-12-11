@@ -209,6 +209,9 @@ def refusal_signals(article: str) -> list[str]:
     return hits if len(hits) >= 2 else []
 
 
+ENDING_CHECK_MIN_CHARS = 1000     # 結尾邀回應只檢查完整文章（文章 1,800–3,000 字）
+
+
 def style_feedback(article_md: str, experiences_path: str | Path | None = None) -> list[dict]:
     text = article_md or ""
     body = re.split(r"^-{3,}\s*$", text, maxsplit=1, flags=re.M)[0]   # 文末取材區不檢查
@@ -223,7 +226,16 @@ def style_feedback(article_md: str, experiences_path: str | Path | None = None) 
             f"AI 套話：{'、'.join(hits[:6])}。這些句子每篇都出現，讀者讀兩篇就認得出來",
             quote.strip(),
             "刪掉這類評語句，直接寫內容本身。要表達「這段最重要」，就把這段寫得最具體，不用宣告。"
-            "結尾不要固定用「留一個問題給你」「接下來值得盯」，每篇換一種收法。"))
+            "結尾不要宣告「留一個問題給你」或「接下來值得盯」，直接問一個只有這篇問得出來的問題。"))
+
+    # 2026-12-11 主編選每篇結尾都邀讀者回應（近半年讚、留言幾乎都是 0）。只看完整文章，短片段不算。
+    paras_end = [p.strip() for p in re.split(r"\n\s*\n", plain.strip()) if p.strip() and not p.strip().startswith(("#", "!["))]
+    if len(plain) >= ENDING_CHECK_MIN_CHARS and paras_end and not re.search(r"[？?]", "".join(paras_end[-2:])[-300:]):
+        items.append(_item(
+            "結尾沒有邀讀者回應：近半年讚和留言幾乎都是 0，主編 2026-12-11 選每篇結尾都邀回信或留言",
+            paras_end[-1][-80:],
+            "在最後一段最後，問讀者一個只有這篇問得出來、他用自己的經驗就能回答的問題，"
+            "再用平常說話的口氣請他直接回信或留言。不要「你怎麼看」「歡迎留言」這種空問題。"))
 
     leaks = list(dict.fromkeys(m.group(0) for m in _PROCESS_LEAK.finditer(plain)))
     if leaks:

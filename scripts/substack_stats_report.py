@@ -110,14 +110,17 @@ def fetch_posts(api, base: str) -> list[dict]:
 
 
 LOYAL_GOAL = 100                           # 2026-12-04 信哥定的半年目標：養出 100 位固定在讀的人
-LOYAL_SHARE = 0.5                          # 近 30 天打開過一半以上的信＝固定在讀
+LOYAL_MIN_READS = 4                        # 2026-12-11 信哥選固定門檻：近 30 天讀過 4 篇以上＝固定在讀。
+                                           # 以前是「近 30 天寄信數的一半」，一週只寄 2 封後門檻會自己降，人數變多卻不是真的進步
+LOYAL_DEF = "近30天讀過4篇"                  # 寫進 loyal_history.json，只跟同一個定義的紀錄比
 
 
 def reader_core(api, base: str, emailed: int) -> dict | None:
     """固定在讀／這個月有讀／訂閱總數。只加總人數，不保留也不印任何訂閱者個資。失敗回 None，不影響報表。"""
-    fields = ["num_unique_email_posts_seen_last_30d", "num_unique_web_posts_seen_last_30d"]
-    total = active = loyal = 0
-    need = max(2, round(emailed * LOYAL_SHARE))
+    fields = ["num_unique_email_posts_seen_last_30d", "num_unique_web_posts_seen_last_30d",
+              "num_unique_email_posts_seen_last_7d"]
+    total = active = loyal = week = 0
+    need = LOYAL_MIN_READS
     try:
         for off in range(0, 5000, 50):
             r = api._session.post(f"{base}/api/v1/subscriber-stats", timeout=40, json={
@@ -125,16 +128,18 @@ def reader_core(api, base: str, emailed: int) -> dict | None:
                 "limit": 50, "offset": off, "fields": fields}).json()
             subs = r.get("subscribers") or []
             for s in subs:
-                mail, web = (s.get(k) or 0 for k in fields)
+                mail, web, mail7 = (s.get(k) or 0 for k in fields)
                 total += 1
                 active += 1 if mail + web > 0 else 0
                 loyal += 1 if max(mail, web) >= need else 0
+                week += 1 if mail7 > 0 else 0
             if len(subs) < 50:
                 break
     except Exception as exc:
         print(f"[Stats] ⚠️ 讀不到訂閱者活躍度：{str(exc)[:100]}")
         return None
-    return {"total": total, "active": active, "loyal": loyal, "need": need, "emailed": emailed} if total else None
+    return ({"total": total, "active": active, "loyal": loyal, "need": need, "emailed": emailed,
+             "week": week, "def": LOYAL_DEF} if total else None)
 
 
 def core_lines(core: dict | None, *, today: datetime | None = None, path: Path | None = None) -> list[str]:
@@ -147,14 +152,15 @@ def core_lines(core: dict | None, *, today: datetime | None = None, path: Path |
         hist = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         hist = []
-    before = next((h for h in reversed(hist) if h["date"] <= f"{(today or datetime.now(TW)) - timedelta(days=28):%Y-%m-%d}"), None)
+    cutoff = f"{(today or datetime.now(TW)) - timedelta(days=28):%Y-%m-%d}"
+    before = next((h for h in reversed(hist) if h.get("def") == core.get("def") and h["date"] <= cutoff), None)
     hist = [h for h in hist if h["date"] != day] + [{"date": day, **core}]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(hist[-400:], ensure_ascii=False, indent=1), encoding="utf-8")
     trend = f"（四週前 {before['loyal']} 位）" if before else ""
     return ["", f"## 鐵粉（目標 {LOYAL_GOAL} 位）",
-            f"- 固定在讀：{core['loyal']} 位{trend}｜近 30 天寄了 {core['emailed']} 封，讀過 {core['need']} 篇以上才算",
-            f"- 這個月至少讀過一篇：{core['active']} 位｜訂閱總數 {core['total']} 位"]
+            f"- 固定在讀：{core['loyal']} 位{trend}｜近 30 天讀過 {core['need']} 篇以上才算（這 30 天寄了 {core['emailed']} 封）",
+            f"- 近 7 天有開信：{core.get('week', '—')} 位｜這個月至少讀過一篇：{core['active']} 位｜訂閱總數 {core['total']} 位"]
 
 
 MIN_SENT_FOR_RATES = 50   # 只上網站、沒寄信的文章，Substack 回的開信率是 0。拿去平均會把專欄算低

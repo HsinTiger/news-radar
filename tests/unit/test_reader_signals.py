@@ -152,6 +152,26 @@ def test_weekly_report_detrends_and_skips_unsettled_posts():
     assert "太新" not in scored and "名單太小" not in scored
 
 
+def test_loyal_threshold_is_fixed_and_counts_this_week_readers(tmp_path):
+    """2026-12-11 信哥選：固定門檻（近 30 天讀過 4 篇），不再隨寄信數變動；另外看近 7 天有開信的人。"""
+    ssr = _load_stats_report()
+    mail, web, week = "num_unique_email_posts_seen_last_30d", "num_unique_web_posts_seen_last_30d", "num_unique_email_posts_seen_last_7d"
+    people = [{mail: 4, web: 0, week: 1}] * 2 + [{mail: 3, web: 0, week: 0}] * 4 + [{mail: 0, web: 0, week: 0}] * 3
+
+    class R:
+        def __init__(self, rows): self.rows = rows
+        def json(self): return {"subscribers": self.rows}
+
+    class S:
+        def post(self, _u, json=None, timeout=None): return R(people[json["offset"]:json["offset"] + json["limit"]])
+
+    api = type("A", (), {"_session": S()})()
+    few, many = ssr.reader_core(api, "https://x", 8), ssr.reader_core(api, "https://x", 24)
+    assert few["loyal"] == many["loyal"] == 2 and few["need"] == many["need"] == 4    # 寄幾封都一樣的門檻
+    assert few["week"] == 2 and few["active"] == 6
+    assert any("近 7 天有開信：2 位" in x for x in ssr.core_lines(few, path=tmp_path / "h.json"))
+
+
 def test_column_rates_ignore_posts_that_were_not_emailed():
     """2026-12-10：只上網站的兩篇（開信率 0）混進平均，賺錢有道從 17.6% 被算成 11.8%。"""
     import importlib.util
@@ -349,11 +369,14 @@ def test_reader_core_counts_people_only_and_tracks_history(tmp_path):
 
     api = type("A", (), {"_session": S()})()
     core = ssr.reader_core(api, "https://x", 13)
-    assert core == {"total": 57, "active": 10, "loyal": 5, "need": 6, "emailed": 13}      # 網站／App 讀的也算
+    assert core == {"total": 57, "active": 10, "loyal": 5, "need": 4, "emailed": 13,      # 網站／App 讀的也算
+                    "week": 0, "def": "近30天讀過4篇"}
     h = tmp_path / "h.json"
-    ssr.core_lines(core, today=datetime(2026, 12, 4, tzinfo=TW), path=h)
+    h.write_text('[{"date": "2026-12-01", "loyal": 27, "need": 12}]', encoding="utf-8")   # 舊定義（寄信數一半）的紀錄
+    first = ssr.core_lines(core, today=datetime(2026, 12, 4, tzinfo=TW), path=h)
+    assert not any("四週前" in x for x in first)                                         # 不跟舊定義比
     lines = ssr.core_lines({**core, "loyal": 9}, today=datetime(2027, 1, 4, tzinfo=TW), path=h)
-    assert any("固定在讀：9 位（四週前 5 位）" in x for x in lines)
+    assert any("固定在讀：9 位（四週前 5 位）" in x and "讀過 4 篇以上" in x for x in lines)
     assert "@" not in h.read_text(encoding="utf-8")
     broken = type("A", (), {"_session": None})()
     assert ssr.reader_core(broken, "https://x", 13) is None and "讀不到" in ssr.core_lines(None)[-1]
