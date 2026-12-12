@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hsin.news-radar.growth-meeting</string>
+	<!-- 每週日 19:00 每週經營會議：抓數字 → 兩位鬼才提案 → 稽核 → 寄 brief；20:00 Claude 在對話裡問主編（2026-12-11）
+	     註冊：cp scripts/launchd/com.hsin.news-radar.growth-meeting.plist ~/Library/LaunchAgents/ &&
+	           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsin.news-radar.growth-meeting.plist -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"; cd /Users/hsin/news_radar &amp;&amp; .venv/bin/python -m substack_radar.growth.meeting run</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Weekday</key><integer>0</integer>
+		<key>Hour</key><integer>19</integer>
+		<key>Minute</key><integer>0</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/tmp/news-radar-growth-meeting.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>/tmp/news-radar-growth-meeting.err.log</string>
+</dict>
+</plist>
