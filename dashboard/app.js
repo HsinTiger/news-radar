@@ -20,7 +20,7 @@ import {
   splitBase64,
   summarizeRecentContent,
   validateOneStop,
-} from "./ops-core.mjs?v=20261214-one-stop";
+} from "./ops-core.mjs?v=20261214-read-budget";
 
 const API = "https://news-radar-submit.smartmmmoney.workers.dev";
 const WORKFLOWS_API = "https://api.github.com/repos/HsinTiger/news-radar/actions/runs?per_page=30";
@@ -219,6 +219,7 @@ async function loadPrivateData(token = currentToken(), {quiet = false} = {}) {
   try {
     state.dashboard = await request("/api/dashboard", {token});
     state.privateError = "";
+    state.privateErrorStatus = 0;
     showAuthNotice("");
     renderPrivateViews();
     updateAuthUi(true);
@@ -226,9 +227,15 @@ async function loadPrivateData(token = currentToken(), {quiet = false} = {}) {
   } catch (error) {
     state.dashboard = null;
     state.privateError = error.message;
+    state.privateErrorStatus = error.status || 0;
     renderPrivateViews();
     updateAuthUi(false);
-    if (!quiet || error.status === 401) showAuthNotice(error.message);
+    if (error.status >= 500) {
+      // 2026-12-14：D1 每日讀取額度用完時後台回 5xx，畫面卻寫「重新驗證」，信哥以為 token 過期一直重貼。
+      showAuthNotice(error.message.includes("不是 token 的問題")
+        ? error.message
+        : `後台暫時連不上（${error.message}）；不是 token 的問題，不用重新驗證。`);
+    } else if (!quiet || error.status === 401) showAuthNotice(error.message);
     return false;
   }
 }
@@ -244,18 +251,22 @@ async function refreshAll() {
 
 function updateAuthUi(verified = Boolean(state.dashboard)) {
   const hasToken = Boolean(currentToken());
-  $("open-auth").textContent = verified ? "已解鎖 · 管理" : (hasToken ? "重新驗證" : "解鎖營運資料");
+  const outage = !verified && hasToken && Number(state.privateErrorStatus) >= 500;
+  $("open-auth").textContent = verified ? "已解鎖 · 管理" : (outage ? "後台暫停中" : (hasToken ? "重新驗證" : "解鎖營運資料"));
   $("forget-token").hidden = !hasToken;
   // 這裡原本會把「保留在這台裝置」重設成 localStorage 現況。updateAuthUi 在公開資料
   // 載完時也會跑（renderRuntime），手機網路慢時常常剛好發生在使用者已勾選、還沒按
   // 解鎖之間——勾勾被悄悄取消，token 只存進 sessionStorage，App 一滑掉就要重新授權
   // （2026-10-06 信哥回報）。勾選框改成只在打開對話框時設定一次。
   $("submit-button").disabled = !verified;
-  $("submit-button").textContent = verified ? submissionButtonCopy() : "先解鎖再投稿";
+  $("submit-button").textContent = verified ? submissionButtonCopy() : (outage ? "後台暫時連不上，稍後再投" : "先解鎖再投稿");
   const connection = $("connection-pill");
   if (verified) {
     connection.dataset.state = "good";
     $("connection-copy").textContent = "營運資料已解鎖";
+  } else if (outage) {
+    connection.dataset.state = "bad";
+    $("connection-copy").textContent = "後台暫時連不上 · 不用重新驗證";
   } else if (state.publicHealth?.ok) {
     connection.dataset.state = hasToken ? "warn" : "good";
     $("connection-copy").textContent = hasToken ? "公開系統正常 · 授權待驗證" : "公開系統正常";
@@ -1239,17 +1250,30 @@ function explicitForget() {
 // 500 萬筆讀取有上限；App 放在背景（或 Mac 上分頁沒關）一直每 60 秒讀，是 2026-10-08
 // 讀取額度用光的放大器之一。回到畫面時立刻補讀一次，所以使用者不會看到舊資料。
 const POLL_MS = 180000;
+// 2026-12-14：畫面開著但 15 分鐘沒碰就停止輪詢（Mac 分頁開一整天不關，也不會一直讀 D1）；
+// 一碰畫面或切回來就立刻補讀一次，所以不會看到舊資料。
+const IDLE_STOP_MS = 15 * 60 * 1000;
+let lastActiveAt = Date.now();
 
 function startPolling() {
   clearInterval(state.refreshTimer);
   if (!currentToken()) return;
   state.refreshTimer = setInterval(() => {
-    if (!document.hidden) loadPrivateData(currentToken(), {quiet: true});
+    if (!document.hidden && Date.now() - lastActiveAt < IDLE_STOP_MS) loadPrivateData(currentToken(), {quiet: true});
   }, POLL_MS);
 }
 
+function markActive() {
+  const wasIdle = Date.now() - lastActiveAt >= IDLE_STOP_MS;
+  lastActiveAt = Date.now();
+  if (wasIdle && !document.hidden && currentToken() && state.refreshTimer) loadPrivateData(currentToken(), {quiet: true});
+}
+["pointerdown", "keydown"].forEach((name) => document.addEventListener(name, markActive, {passive: true}));
+
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && currentToken() && state.refreshTimer) loadPrivateData(currentToken(), {quiet: true});
+  if (document.hidden) return;
+  lastActiveAt = Date.now();
+  if (currentToken() && state.refreshTimer) loadPrivateData(currentToken(), {quiet: true});
 });
 
 function bindEvents() {

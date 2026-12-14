@@ -117,3 +117,23 @@ def test_dashboard_polls_only_when_visible_and_not_every_minute() -> None:
     poll = app.split("function startPolling()", 1)[1].split("\n}\n", 1)[0]
     assert "document.hidden" in poll
     assert re.search(r"POLL_MS = (\d+)", app) and int(re.search(r"POLL_MS = (\d+)", app).group(1)) >= 120000
+
+
+def test_dashboard_reads_stay_small_after_d1_daily_limit_incident() -> None:
+    """2026-12-14：儀表板每開一次就整張掃 knowledge_items（約 31 萬筆，頁面沒用到）和
+    data_health_snapshots（約 12 萬筆），一天開十來次就把整個帳號的 D1 免費讀取額度用光，
+    投稿系統和套利王一起停到 UTC 午夜。"""
+    worker = (REPO / "cloudflare-worker" / "worker.js").read_text(encoding="utf-8")
+    body = worker.split("async function dashboard(env, cors) {", 1)[1].split("\n}\n", 1)[0]
+    assert "FROM knowledge_items" not in body
+    health = body.split("FROM data_health_snapshots", 1)[1].split("WHERE rn=1", 1)[0]
+    assert "captured_at >= ?" in health and "platform IN (" in health
+    catch = worker.split('console.error("unhandled", error);', 1)[1].split("internal_error", 1)[0]
+    assert "exceeded D1's free tier daily" in catch and "db_daily_limit" in catch and "503" in catch
+
+
+def test_dashboard_says_outage_not_reauth_and_stops_polling_when_idle() -> None:
+    app = (REPO / "dashboard" / "app.js").read_text(encoding="utf-8")
+    poll = app.split("function startPolling()", 1)[1].split("\n}\n", 1)[0]
+    assert "IDLE_STOP_MS" in poll
+    assert "不是 token 的問題" in app and "後台暫停中" in app

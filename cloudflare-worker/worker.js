@@ -31,6 +31,8 @@ const AUDIO_IDX_BASE = 100;
 const AUDIO_ROLES = new Set(["material", "view"]);
 // Note 一律主編看過全文按「貼」才貼：Mac 寫好回報 proposal → 主編在投稿紀錄按貼 → Mac 取回、貼出、回報。
 const NOTE_EVENT_ACTIONS = ["note_proposed", "note_decision", "note_posted", "note_failed", "fb_result"];
+// 儀表板健康狀態只看最近幾天（週報型指標一週一次，所以留 8 天）
+const HEALTH_WINDOW_DAYS = 8;
 const NOTE_TEXT_MAX = 2000;
 const WATCHDOG_REPOSITORY = "HsinTiger/news-radar";
 const WATCHDOG_WORKFLOW = "adaptive-scheduler.yml";
@@ -214,6 +216,19 @@ export default {
         return reply({ ok: false, error: error.code, message: error.message }, error.status, cors);
       }
       console.error("unhandled", error);
+      // D1 免費版每天的讀取額度是整個帳號共用，用完就整天所有查詢都失敗（台灣時間早上 8 點重置）。
+      // 明講是額度問題，儀表板才不會讓人以為 token 過期、一直重貼。
+      if (String(error?.message || error).includes("exceeded D1's free tier daily")) {
+        return reply(
+          {
+            ok: false,
+            error: "db_daily_limit",
+            message: "雲端資料庫今天的免費讀取額度用完了，台灣時間早上 8 點自動恢復；不是 token 的問題，不用重新驗證。",
+          },
+          503,
+          cors,
+        );
+      }
       return reply(
         { ok: false, error: "internal_error", message: "Internal error" },
         500,
@@ -1650,7 +1665,7 @@ async function dashboard(env, cors) {
   const [
     submissions, recentSubmissions, posts, recentPosts, substackDrafts,
     recentSubstackDrafts, engagement, engagementTrend,
-    audience, quality, proposals, knowledgeTopics, knowledgeTotal, health,
+    audience, quality, proposals, health,
     runtimeState, recoveryExperiments, events,
   ] = await env.DB.batch([
     env.DB.prepare("SELECT target,status,COUNT(*) AS count FROM submissions GROUP BY target,status"),
@@ -1701,15 +1716,17 @@ async function dashboard(env, cors) {
     env.DB.prepare(`SELECT id,kind,status,summary,evidence_json,proposed_change_json,
       decision_comment,created_at,decided_at,applied_at
       FROM learning_proposals ORDER BY created_at DESC LIMIT 20`),
-    env.DB.prepare(`SELECT COALESCE(topic,'unclassified') AS topic,COUNT(*) AS items,
-      MAX(last_used_at) AS last_used_at,SUM(use_count) AS uses
-      FROM knowledge_items WHERE status='active' GROUP BY COALESCE(topic,'unclassified')
-      ORDER BY items DESC LIMIT 20`),
-    env.DB.prepare("SELECT COUNT(*) AS items,SUM(use_count) AS uses,MAX(last_used_at) AS last_used_at FROM knowledge_items WHERE status='active'"),
+    // 2026-12-14 D1 讀取額度事故：儀表板原本每開一次就把 knowledge_items（約 31 萬筆，頁面根本沒用到）
+    // 和 data_health_snapshots（約 12 萬筆）整張掃過，一次 40 幾萬筆；一天開十來次就把整個帳號的
+    // 免費讀取額度（每天 500 萬筆，套利王等其他網站共用）用光。knowledge 統計拿掉；
+    // 健康狀態只看最近 HEALTH_WINDOW_DAYS 天，走 (platform, captured_at) 索引。
     env.DB.prepare(`WITH ranked AS (
-      SELECT *,ROW_NUMBER() OVER(PARTITION BY platform,metric ORDER BY captured_at DESC) AS rn
+      SELECT platform,metric,status,detail,captured_at,
+        ROW_NUMBER() OVER(PARTITION BY platform,metric ORDER BY captured_at DESC) AS rn
       FROM data_health_snapshots
-    ) SELECT platform,metric,status,detail,captured_at FROM ranked WHERE rn=1 ORDER BY platform,metric`),
+      WHERE platform IN ('facebook','instagram','threads','system') AND captured_at >= ?
+    ) SELECT platform,metric,status,detail,captured_at FROM ranked WHERE rn=1 ORDER BY platform,metric`)
+      .bind(new Date(Date.now() - HEALTH_WINDOW_DAYS * 86_400_000).toISOString()),
     env.DB.prepare("SELECT mode,submission_processor,source,detail,updated_at FROM automation_state WHERE id='runtime'"),
     env.DB.prepare(`WITH ranked_posts AS (
       SELECT *,ROW_NUMBER() OVER(
@@ -1781,10 +1798,6 @@ async function dashboard(env, cors) {
         evidence_json: undefined,
         proposed_change_json: undefined,
       })),
-      knowledge: {
-        total: knowledgeTotal.results[0] || { items: 0, uses: 0, last_used_at: null },
-        topics: knowledgeTopics.results,
-      },
       data_health: health.results,
       recovery: {
         experiments: recoveryExperiments.results.map(recoveryExperimentView),
