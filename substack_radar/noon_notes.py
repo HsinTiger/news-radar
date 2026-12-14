@@ -27,6 +27,7 @@ POSTED_LOG = "notes_posted.jsonl"
 MIN_CHARS, MAX_CHARS = 120, 250   # 不算空白和換行
 MIN_PARAS, MAX_PARAS = 3, 6
 WRITE_TRIES = 3
+AI_NAME = "瑞瑞"                   # 2026-12-14 主編定：AI 同事叫瑞瑞（封面那隻愛問問題的單眼雷達機器人），Note 裡不用再寫「AI 同事」
 AGY_TIMEOUT_S = 300
 
 # 他說過的話裡沒有這些字，Note 就不准出現：寫了多半是在替他編人物、經歷、時間或金額（「AI 同事」例外）
@@ -54,12 +55,12 @@ PROMPT = """你替 Hsin 寫一則 Substack Notes（站內短動態，給還沒�
 1. 只能用上面他說過的話和他選的答案。不得編造經歷、事件、對話、心情、人物（家人、同事、公司、讀者）、金額、數字、時間。
 2. 不算空白 {min_c}–{max_c} 字，分 {min_p}–5 段，段落之間空一行，每段 1–3 句。
 3. 第一句直接丟出今天題目裡的兩難或反直覺的立場（2026-12-11 每週經營會議 E3，主編選定）：只能用題目和他的答案裡
-   已經有的意思，不加新內容。接著寫成「我和 AI 同事」的對話（2026-12-10 主編選定）：照實寫出 AI 同事問我的問題和我的回答，可以精簡成口語，
+   已經有的意思，不加新內容。接著寫成「我和瑞瑞」的對話（2026-12-10 主編選定；12-14 主編取名瑞瑞）：照實寫出瑞瑞問我的問題和我的回答，可以精簡成口語，
    但不能改意思、不能加我沒說的話；有追問就照順序寫下一來一往。最後一段才是我的一句感想，加上問讀者一個看完就想回答的
    具體問題（不要「你怎麼看」「歡迎留言」）。
 4. 純文字：不放網址、hashtag、表情符號，不叫人訂閱，不提文章連結。
 5. 自然的台灣繁體中文口語；不要「首先、其次」「總的來說」「值得注意的是」這類 AI 腔，不要冒號標題。
-6. 一定要寫到「AI 同事」，但不要寫任何模型或工具名稱，也不要寫「選項」「帳本」這類幕後用語。
+6. 一定要寫到瑞瑞，直接叫名字，不用寫「AI 同事」（2026-12-14 主編）；也不要寫「同事」，不要寫任何模型或工具名稱，也不要寫「選項」「帳本」這類幕後用語。
 
 只輸出 Note 本文，放在 <note> 和 </note> 之間，前後不要加任何說明。"""
 
@@ -130,7 +131,7 @@ def material(day: date, data: dict) -> str:
     return "\n".join(lines)
 
 
-def check(note: str, allowed: str) -> list[str]:
+def check(note: str, allowed: str, *, ruirui: bool = True) -> list[str]:
     """回傳沒過的地方（空清單＝可以給主編看）。只擋程式抓得到的；有沒有編造，還要人再看一次。"""
     from substack_radar.headline_desk import _numbers
     from substack_radar.lessons import BANNED_WORDS
@@ -154,8 +155,11 @@ def check(note: str, allowed: str) -> list[str]:
         issues.append("不要表情符號")
     if "我" not in text:
         issues.append("要用第一人稱「我」")
-    if not re.search(r"AI\s*同事", text):
-        issues.append("要寫成「我和 AI 同事」的對話（2026-12-10 主編選定的 Notes 寫法）")
+    # ruirui=False：一站式投稿的 Note 不是每日一題的問答，不必出現瑞瑞
+    if ruirui and AI_NAME not in text:
+        issues.append(f"要寫成「我和{AI_NAME}」的對話（2026-12-10 主編選定的寫法，12-14 取名{AI_NAME}）")
+    if re.search(r"AI\s*同事", text):
+        issues.append(f"不用寫「AI 同事」，直接叫{AI_NAME}（2026-12-14 主編）")
     if paras and not re.search(r"[？?]", paras[-1]):
         issues.append("最後一段要問讀者一個具體的問題")
     extra = sorted(_numbers(text) - _numbers(allowed))

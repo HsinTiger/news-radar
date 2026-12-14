@@ -351,3 +351,167 @@ export function ensureExpectedSchedulerHealth(rows = [], nowMs = Date.now()) {
   }
   return reconcileWatchdogLineage(result);
 }
+
+const YOUTUBE_URL_RE = /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i;
+const HTTP_URL_RE = /^https?:\/\/\S+$/i;
+const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
+const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/aac",
+  "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav",
+  "audio/webm", "audio/ogg",
+]);
+
+export function classifyMaterial(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return {sourceType: "text", content: ""};
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length === 1) {
+    if (YOUTUBE_URL_RE.test(tokens[0])) return {sourceType: "youtube", content: tokens[0]};
+    if (HTTP_URL_RE.test(tokens[0])) return {sourceType: "url", content: tokens[0]};
+    return {sourceType: "text", content: trimmed};
+  }
+  if (tokens.every((token) => YOUTUBE_URL_RE.test(token))) {
+    return {sourceType: "youtube", content: tokens.join(",")};
+  }
+  return {sourceType: "text", content: trimmed};
+}
+
+export function destinationsToRoute(destinations = []) {
+  const set = new Set(destinations || []);
+  const mode = set.has("publish")
+    ? "publish_now"
+    : set.has("draft")
+      ? "draft_priority"
+      : "social_only";
+  const platforms = [];
+  if (set.has("fb")) platforms.push("facebook");
+  if (set.has("note")) platforms.push("substack_note");
+  return {mode, platforms};
+}
+
+export function validateOneStop({text = "", imageCount = 0, audioBytes = 0, destinations = []} = {}) {
+  const set = new Set(destinations || []);
+  if (!set.size) return "至少勾一個要發到哪裡。";
+  if (set.has("draft") && set.has("publish")) return "草稿和直發只能選一個。";
+  const hasText = String(text ?? "").trim().length > 0;
+  const imgCount = Number(imageCount) || 0;
+  const audBytes = Number(audioBytes) || 0;
+  if (!hasText && imgCount <= 0 && audBytes <= 0) return "請提供網址、文字、截圖或錄音。";
+  if (imgCount > 6) return "截圖最多 6 張。";
+  if (audBytes > MAX_AUDIO_BYTES) return "錄音太大（上限 12 MB），請錄短一點。";
+  return "";
+}
+
+export function buildOneStopPayload({
+  text = "",
+  angle = "",
+  view = "",
+  destinations = [],
+  images = null,
+  audio = null,
+} = {}) {
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const hasAudio = Boolean(audio);
+  const trimmedText = String(text ?? "").trim();
+  const classified = hasImages || hasAudio
+    ? {sourceType: "text", content: trimmedText}
+    : classifyMaterial(trimmedText);
+  const trimmedAngle = String(angle ?? "").trim();
+  const trimmedView = String(view ?? "").trim();
+  const note = trimmedView ? `【角度】${trimmedAngle}\n【我的想法】${trimmedView}` : trimmedAngle;
+  const {mode, platforms} = destinationsToRoute(destinations);
+  const payload = {
+    target: "substack",
+    source_type: classified.sourceType,
+    content: classified.content,
+    note,
+    mode,
+    platforms,
+  };
+  if (hasImages) payload.images = images;
+  if (hasAudio) payload.audio = audio;
+  return payload;
+}
+
+export function splitBase64(b64, size = 900000) {
+  const str = String(b64 ?? "");
+  if (!str) return [];
+  const chunkSize = Math.max(1, Math.floor(Number(size) || 900000));
+  const chunks = [];
+  for (let i = 0; i < str.length; i += chunkSize) {
+    chunks.push(str.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+export function audioMime(type) {
+  const base = String(type ?? "").split(";")[0].trim().toLowerCase();
+  return ALLOWED_AUDIO_MIMES.has(base) ? base : "audio/mp4";
+}
+
+export function destinationSummary(row = {}) {
+  const rawPlatforms = Array.isArray(row?.platforms) ? row.platforms.filter(Boolean) : [];
+  if (row?.target === "meta") {
+    return rawPlatforms.length ? `Meta · ${rawPlatforms.join("／")}` : "Meta";
+  }
+  const platforms = new Set(rawPlatforms);
+  const mode = row?.requested_mode || row?.mode || "";
+  const parts = [];
+  if (platforms.has("substack_note")) parts.push("Note");
+  if (mode === "publish_now") parts.push("直發");
+  else if (mode === "draft_priority" || mode === "draft" || mode === "draft_variant") parts.push("草稿");
+  if (platforms.has("facebook")) parts.push("FB");
+  return parts.join(" · ");
+}
+
+export function noteView(row = {}) {
+  const platforms = Array.isArray(row?.platforms) ? row.platforms : [];
+  if (!platforms.includes("substack_note")) return null;
+  const note = row?.note_post;
+  if (!note) {
+    return {label: "瑞瑞寫 Note 中", canDecide: false, text: "", url: null, proposalId: null};
+  }
+  const proposalId = note.proposal_id === undefined || note.proposal_id === null || note.proposal_id === ""
+    ? null
+    : note.proposal_id;
+  const url = note.url || null;
+  const text = note.text || "";
+  const err = note.error || "";
+  switch (note.state) {
+    case "proposed":
+      return {label: "Note 等你按貼", canDecide: true, text, url, proposalId};
+    case "approved":
+      return {label: "已按貼，幾分鐘內貼出", canDecide: false, text, url, proposalId};
+    case "posted":
+      return {label: "Note 已貼出", canDecide: false, text, url, proposalId};
+    case "skipped":
+      return {label: "這則 Note 不貼", canDecide: false, text, url, proposalId};
+    case "failed":
+      return {label: `Note 沒寫好：${err}`, canDecide: false, text: "", url: null, proposalId};
+    case "post_failed":
+      return {label: `貼文失敗：${err}`, canDecide: true, text, url, proposalId};
+    default:
+      return {label: note.state || "瑞瑞寫 Note 中", canDecide: false, text, url, proposalId};
+  }
+}
+
+export function fbView(row = {}) {
+  const platforms = Array.isArray(row?.platforms) ? row.platforms : [];
+  if (!platforms.includes("facebook")) return null;
+  const fb = row?.fb_post;
+  if (!fb) return {label: "FB 等文章寫好", url: null};
+  const url = fb.url || null;
+  const detail = fb.detail ? `：${fb.detail}` : "";
+  switch (fb.state) {
+    case "queued":
+      return {label: "FB 已排進發文時段", url};
+    case "posted":
+      return {label: "FB 已發", url};
+    case "failed":
+      return {label: `FB 沒發成${detail}`, url};
+    case "skipped":
+      return {label: `FB 這次不發${detail}`, url};
+    default:
+      return {label: fb.state ? `FB ${fb.state}` : "FB 等文章寫好", url};
+  }
+}

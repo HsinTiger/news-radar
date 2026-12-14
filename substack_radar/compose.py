@@ -1166,7 +1166,7 @@ def company_research_queries(mode: str, company: str) -> list[str]:
 # Footer is deterministic and intentionally outside the writer prompt.
 BRAND_TAGLINE = "「把複雜世界寫成人話，保留真正值得你判斷的部分。」"
 # 交付節奏文案。與封面圖共用同一份（promise_cover.SLOGAN），改動須兩處同步。
-PUBLIC_CADENCE = "替你濾掉雜訊 · 一三五思想激盪 · 二四AI實戰 · 週末公司拆解"
+PUBLIC_CADENCE = "替你濾掉雜訊 · 每週一、四各一封"   # 2026-12-14 主編：照現在的發文表（週一吹牛免稅、週四智取未來）
 
 # 專欄識別前綴（2026-08-12 owner）：讀者在列表頁／email 標題列一眼分辨這是哪一路。
 # 刻意在 SubstackDraft 驗證「≤15 字」之後才貼上——prefix 是欄目標籤，不該吃掉
@@ -1369,9 +1369,10 @@ def _company_fact_values(fin_data) -> dict:
 
 
 def build_footer_block() -> str:
-    """Reader-facing footer. Owner-approved wording — keep it to these three lines.
+    """Reader-facing footer. Owner-approved wording — keep it to these two lines.
 
-    刻意極簡：品牌承諾一行、交付節奏一行、邀請回信一行。
+    刻意極簡：品牌承諾一行、交付節奏一行。2026-12-14 拿掉「💬 有想法？留言區聊聊」：
+    每篇結尾已經自己邀讀者回信或留言（具體問題），頁尾再放一句制式邀請只是重複。
     先前版本試過加交付表格與差異化論述，owner 判斷過長；讀者在文末要的是
     「這是什麼、多久一篇、怎麼找你」，不是再讀一段行銷文案。
 
@@ -1382,8 +1383,7 @@ def build_footer_block() -> str:
     return (
         "\n\n---\n\n"
         f"> **{BRAND_TAGLINE}**\n\n"
-        f"{PUBLIC_CADENCE}\n\n"
-        "💬 有想法？留言區聊聊。\n"
+        f"{PUBLIC_CADENCE}\n"
     )
 
 
@@ -2235,6 +2235,29 @@ def _load_bundle_curated(path: str) -> str:
         return ""
 
 
+SUBMISSION_MIN_CHARS = 1200      # 連結類投稿：要有真正抓到的內文
+SUBMISSION_MIN_CHARS_SHORT = 250  # 截圖、主編直接貼的文字：字本來就少，內容就是素材本身
+SUBMISSION_MIN_OWN_VIEW = 200     # 「我的想法」寫夠多，素材少也照寫
+
+
+def submission_material_gate(material: str, own_view: str, *, source_url: str = "", shot_chars: int = -1):
+    """主編投稿的素材夠不夠寫。夠就回 None；不夠回要通知主編的一句話。
+
+    2026-11-12：三支 YouTube 都沒逐字稿，寫手只看得到一句投稿說明，寫出「逐字稿沒送到我停筆」還過了稽核，
+    所以連結類要 1,200 字。2026-12-14：主編直接貼了 1,097 字的文字也被這關擋掉，還收到「影片沒字幕、網頁擋爬蟲」
+    這種不相干的理由——直接貼的文字不會有「沒抓到」的問題，門檻跟截圖一樣用 250 字。
+    """
+    pasted = str(source_url or "").startswith("manual-text://")
+    need = SUBMISSION_MIN_CHARS_SHORT if (pasted or shot_chars >= 0) else SUBMISSION_MIN_CHARS
+    if len(material or "") >= need or len(own_view or "") >= SUBMISSION_MIN_OWN_VIEW:
+        return None
+    if pasted:
+        return (f"貼的文字太短（只有 {len(material or '')} 字），這篇沒有寫。"
+                "請多貼一點，或在「我的想法」多寫幾句。")
+    return (f"投稿素材沒抓到內容（只有 {len(material or '')} 字），這篇沒有寫。"
+            "多半是影片沒有字幕、也轉錄失敗，或網頁擋爬蟲。請改貼文字，或在「我的想法」多寫一點。")
+
+
 def _load_bundle_transcript(path: str, limit: int = 60000) -> str:
     """素材包裡「完整逐字稿素材」那一段。Hsin選觀點要靠它寫：2026-11-13 硅谷101 那支
     抓到 31,411 字字幕，卻因為只疊精華（1,108 字的連結與人名）被判成「沒抓到內容」。
@@ -2578,6 +2601,8 @@ async def _run_inner(args: argparse.Namespace) -> int:
         _brief, raw_content = _extract_brief(raw_content)
         from substack_radar.screenshots import resolve as _resolve_shots
         raw_content, _shot_chars = _resolve_shots(raw_content)      # 截圖投稿：圖 → 文字
+        from substack_radar.audio_submission import resolve as _resolve_audio
+        raw_content, _brief, _audio_chars = _resolve_audio(raw_content, _brief)   # 錄音投稿：聲音 → 文字
         if _is_user_submission(news_id):
             os.environ["SUBSTACK_COLUMN"] = "hsin"
             args.editorial_note = "\n".join(x for x in ((args.editorial_note or "").strip(), _mandate(_brief)) if x)
@@ -2802,13 +2827,14 @@ async def _run_inner(args: argparse.Namespace) -> int:
     # 1b-2) 主編投稿但素材沒抓到（2026-11-12：三支 YouTube 都沒逐字稿，寫手只看得到一句投稿說明，
     # 其中一篇寫成「7,307 字逐字稿沒送到我停筆」還過了稽核）。沒有素材就不寫，通知主編。
     if os.getenv("SUBSTACK_COLUMN") == "hsin":
+        if str(source_url or "").startswith("manual-text://"):
+            from substack_radar.link_material import resolve as _resolve_links
+            raw_content, _ = _resolve_links(raw_content)
         _material = re.sub(r"（無字幕[^）]*）|## 種子來源\n\S+|^#.*$", "", raw_content or "", flags=re.M).strip()
-        _own = len((locals().get("_brief") or {}).get("view") or "")
-        # 截圖的字本來就少（幾張圖幾百字），門檻放低；連結類要有真正的內文
-        _need = 250 if locals().get("_shot_chars", -1) >= 0 else 1200
-        if len(_material) < _need and _own < 200:
-            msg = (f"投稿素材沒抓到內容（只有 {len(_material)} 字），這篇沒有寫。"
-                   "多半是影片沒有字幕、也轉錄失敗，或網頁擋爬蟲。請改貼文字，或在「我的想法」多寫一點。")
+        msg = submission_material_gate(
+            _material, (locals().get("_brief") or {}).get("view") or "",
+            source_url=source_url or "", shot_chars=locals().get("_shot_chars", -1))
+        if msg:
             print(f"[Hsin] 🛑 {msg}")
             notify_substack_failure(mode="Hsin選觀點", error_msg=msg,
                                     extra_context={"來源": raw_title, "網址": source_url or ""})
@@ -3284,13 +3310,29 @@ async def _run_inner(args: argparse.Namespace) -> int:
 
     # 7b) FB 粉專同步發文。只在這次真的建了 Substack 草稿時才發（重用舊草稿＝重跑，
     # 不重發）；任何例外都吞掉——FB 是附帶產物，不能讓 Substack 這一輪失敗。
-    if draft_id is not None and not existing_evidence.get("draft_id") and not args.no_draft \
-            and not getattr(args, "fresh_draft", False):   # 重寫不重發 FB
+    want_fb = bool(getattr(args, "fb", False))
+    submission_id = getattr(args, "submission_id", "") or ""
+    new_draft = draft_id is not None and not existing_evidence.get("draft_id") and not args.no_draft \
+        and not getattr(args, "fresh_draft", False)   # 重寫不重發 FB
+    if new_draft or (want_fb and args.no_draft):
+        fb_status = "failed"
         try:
             from substack_radar.fb_follow import post_with_draft
-            post_with_draft(local_dir, draft)
+            fb_status = post_with_draft(local_dir, draft, force=want_fb, submission_id=submission_id)
         except Exception as exc:
             print(f"[FBFollow] ⚠️ FB 同步發文失敗（Substack 不受影響）：{exc}")
+        if want_fb and submission_id:
+            from substack_radar.submission_social import report_fb
+            report_fb(submission_id, {"posted": "posted", "queued": "queued", "skipped": "skipped",
+                                      "preview": "skipped"}.get(fb_status, "failed"), detail=str(fb_status))
+    if getattr(args, "want_note", False) and submission_id:
+        try:
+            from substack_radar.submission_social import propose_note
+            _article_path = Path(local_dir) / "Article_Full.md"
+            propose_note(submission_id, raw_content, (locals().get("_brief") or {}).get("view") or "",
+                         _article_path.read_text(encoding="utf-8") if _article_path.exists() else "")
+        except Exception as exc:
+            print(f"[SubmissionNote] ⚠️ Note 沒送出（文章不受影響）：{exc}")
     evidence_recorded = True
     if source_id:
         _mark_used(source_id)
@@ -3470,6 +3512,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run token-free inspiration harvest (RSS + YouTube) before composing. launchd uses this.",
     )
+    # 2026-12-14 一站式投稿
+    p.add_argument("--fb", action="store_true",
+                   help="投稿勾了 FB：寫完排進 FB 時段（投稿文章平常不發 FB）；配 --no-draft＝只發 FB")
+    p.add_argument("--want-note", action="store_true",
+                   help="投稿勾了 Note：寫完請瑞瑞寫一則 Note，送主編在投稿頁按「貼」才貼")
+    p.add_argument("--submission-id", default="", help="控制台投稿編號（回報 Note／FB 狀態用）")
     p.add_argument(
         "--no-youtube",
         action="store_true",

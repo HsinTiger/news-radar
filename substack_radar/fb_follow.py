@@ -890,7 +890,7 @@ def finalize(post: str, column: str, status: str, url: str | None,
 # 同步發文：Substack 寫手同一次輸出的 FB 版（2026-09-20 起的主路徑，零額外 agy）
 # ---------------------------------------------------------------------------
 
-def post_with_draft(out_dir: Path, draft) -> str:
+def post_with_draft(out_dir: Path, draft, *, force: bool = False, submission_id: str = "") -> str:
     """compose 建好 Substack 草稿後呼叫。回傳結果代碼（posted/held/skipped/preview）。
 
     不再呼叫 agy：FB 版由 Substack 寫手在同一次輸出裡產出，這裡只跑確定性檢查——
@@ -919,8 +919,9 @@ def post_with_draft(out_dir: Path, draft) -> str:
     if not column:
         print("[FBFollow] ⏭️ 不是三個專欄之一，不發 FB。")
         return "skipped"
-    if column in (MANUAL_COLUMN, "主編精選"):
+    if column in (MANUAL_COLUMN, "主編精選") and not force:
         # 信哥 2026-10-16：FB 發每天排程產出的每一篇，但不發他自己投稿的（主編精選）。
+        # 2026-12-14 一站式投稿：他在投稿頁勾了 FB（force）就發。
         print("[FBFollow] ⏭️ 主編精選（手動投稿）不發 FB。")
         return record("skipped", reason="主編精選不發 FB")
     if not (piece.hook and piece.point and piece.post):
@@ -973,7 +974,8 @@ def post_with_draft(out_dir: Path, draft) -> str:
             "hook": piece.hook, "point": piece.point, "figure": piece.figure, "post": piece.post,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[FBFollow] 🗓️ FB 版已備好，排進今天的 FB 時段：{headline}")
-        return record("queued", ai_tells=tells, column=column)
+        extra = {"submission_id": submission_id, "requested": True} if (force and submission_id) else {}
+        return record("queued", ai_tells=tells, column=column, **extra)
     if os.getenv("FB_FOLLOW_LIVE") != "1":
         print("[FBFollow] （FB_FOLLOW_LIVE 未開，只產出不發）\n" + text)
         return "preview"
@@ -1003,6 +1005,16 @@ def _queued_for(day, ledger: dict) -> list:
     prefix = day.isoformat() + "/"
     return [rel for rel, e in sorted(ledger.items())
             if e.get("status") == "queued" and rel.startswith(prefix)]
+
+
+def _report_requested(entry: dict, status: str, *, url: str = "", detail: str = "") -> None:
+    """主編在投稿頁勾的 FB，把結果回報給投稿紀錄（2026-12-14）。"""
+    if entry.get("submission_id"):
+        try:
+            from substack_radar.submission_social import report_fb
+            report_fb(entry["submission_id"], status, url=url, detail=detail)
+        except Exception as exc:
+            print(f"[FBFollow] ⚠️ 回報投稿紀錄失敗：{exc}")
 
 
 def _notify_fb(error_msg: str) -> None:
@@ -1042,7 +1054,8 @@ def post_scheduled(slot: str, today=None) -> str:
     if slot == "noon" and featured in pool:
         rel = featured
     else:
-        rest = [r for r in pool if r != featured]
+        # 主編在投稿頁親自勾的 FB 排最前面
+        rest = sorted([r for r in pool if r != featured], key=lambda r: 0 if ledger[r].get("requested") else 1)
         rel = (rest or pool)[0]
 
     folder = DRAFTS_DIR / rel
@@ -1053,12 +1066,15 @@ def post_scheduled(slot: str, today=None) -> str:
                      headline=headline, key=entry.get("key") or _dedupe_key(meta, headline),
                      draft_id=str(meta.get("substack_draft_id") or "") or None)
     status, url = remote_status(cand)
-    if status in ("deleted", "unknown"):
+    if entry.get("requested") and not cand.draft_id:
+        status, url = "draft", None      # 只要 FB、沒建 Substack 文章：連結導到訂閱首頁
+    elif status in ("deleted", "unknown"):
         reason = "主編已刪除這篇草稿" if status == "deleted" else "對不到 Substack 草稿編號"
         ledger[rel] = {**entry, "status": "skipped", "reason": reason,
                        "at": datetime.now().isoformat(timespec="seconds")}
         _save_ledger(ledger)
         print(f"[FBFollow] ⏭️ {rel}：{reason}，不發")
+        _report_requested(entry, "skipped", detail=reason)
         return "skipped"
     if cand.key in _posted_keys({k: v for k, v in ledger.items() if k != rel}):
         ledger[rel] = {**entry, "status": "skipped", "reason": "同題材已發過 FB"}
@@ -1078,10 +1094,12 @@ def post_scheduled(slot: str, today=None) -> str:
         ledger[rel] = {**entry, "status": "failed", "error": str(res.get("error"))[:300],
                        "at": datetime.now().isoformat(timespec="seconds")}
         _save_ledger(ledger)
+        _report_requested(entry, "failed", detail=str(res.get("error"))[:200])
         return "failed"
     ledger[rel] = {**entry, "status": "posted", "fb_id": res.get("id"), "route": f"slot-{slot}",
                    "substack_status": status, "at": datetime.now().isoformat(timespec="seconds")}
     _save_ledger(ledger)
+    _report_requested(entry, "posted", url=f"https://www.facebook.com/{res.get('id')}" if res.get("id") else "")
     print(f"[FBFollow] ✅ {slot} 時段已發 FB：{res.get('id')}　{headline}")
     return "posted"
 

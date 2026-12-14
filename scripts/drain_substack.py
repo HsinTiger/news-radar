@@ -257,6 +257,24 @@ def _enrich(rid, title, seeds):
     return None
 
 
+def compose_plan(tags: set[str]) -> dict:
+    """2026-12-14 一站式投稿：照 dest: 標籤決定寫什麼、發哪裡。沒有 dest: 標籤＝舊投稿，只寫文章。"""
+    dests = {t[5:] for t in tags if t.startswith("dest:")}
+    submission_id = next((t.split(":", 1)[1] for t in sorted(tags) if t.startswith("control_submission:")), "")
+    article = not dests or "article" in dests
+    flags = ["--require-substack-draft"] if article else ["--no-draft"]
+    if article and "publish_now" in tags:
+        flags.append("--publish-now")
+    if "fb" in dests:
+        flags.append("--fb")
+    if "note" in dests:
+        flags.append("--want-note")
+    if submission_id and dests:
+        flags += ["--submission-id", submission_id]
+    return {"article": article, "note_only": dests == {"note"}, "flags": flags,
+            "submission_id": submission_id}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -372,24 +390,24 @@ def main():
             continue
         try:
             print(f"[drain] composing {rid[:12]} …")
-            cmd = [
-                str(PY),
-                "-u",
-                str(COMPOSE),
-                "morning",
-                "--news-id",
-                rid,
-                "--require-substack-draft",
-            ]
-            if "publish_now" in tags:
-                cmd.append("--publish-now")
+            plan = compose_plan(tags)
+            bundle = None
             if not args.no_enrich:
                 seeds = _yt_seeds(url, body)
                 if seeds:
                     bundle = _enrich(rid, title, seeds)
-                    if bundle:
-                        cmd += ["--bundle", str(bundle)]
-            r = subprocess.run(cmd, cwd=str(REPO))
+            if plan["note_only"]:
+                # 只要 Note：不寫文章，整理素材後直接請瑞瑞寫一則送主編按貼。
+                # 回 0＝處理完（送審，或寫不出來已回報投稿紀錄）；2＝連不上 Worker，下一輪再試。
+                from substack_radar.submission_social import note_only
+                bundle_text = Path(bundle).read_text(encoding="utf-8") if bundle else ""
+                r = subprocess.CompletedProcess(["note_only", rid], note_only(
+                    plan["submission_id"], body, bundle_text=bundle_text))
+            else:
+                cmd = [str(PY), "-u", str(COMPOSE), "morning", "--news-id", rid, *plan["flags"]]
+                if bundle:
+                    cmd += ["--bundle", str(bundle)]
+                r = subprocess.run(cmd, cwd=str(REPO))
         finally:
             _release(rid)
         if r.returncode == SUBSTACK_AUTH_BLOCKED:

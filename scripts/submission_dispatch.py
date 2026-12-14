@@ -30,15 +30,22 @@ def build_dispatch(submission: dict[str, Any]) -> Dispatch:
     }
     if submission["target"] == "substack":
         mode = submission.get("mode")
+        # 2026-12-14 一站式投稿：文章（草稿／直發）看 mode；Note、FB 放在 platforms。
+        # social_only＝不寫 Substack 文章，只發 Note 及／或 FB。
+        platforms = submission.get("platforms") or []
+        destinations = ([] if mode == "social_only" else ["article"]) \
+            + (["fb"] if "facebook" in platforms else []) \
+            + (["note"] if "substack_note" in platforms else [])
         return Dispatch(
             "substack-submit.yml",
             {
                 **common,
                 # draft_variant＝儀表板「重產新版本」：跟優先投稿一樣立刻寫，但當成獨立的
                 # 新稿（不併入同一素材的舊投稿），而且永遠只建草稿。
-                "immediate": "true" if mode in {"draft_priority", "publish_now", "draft_variant"} else "false",
+                "immediate": "true" if mode in {"draft_priority", "publish_now", "draft_variant", "social_only"} else "false",
                 "publish_now": "true" if mode == "publish_now" else "false",
                 "variant": "true" if mode == "draft_variant" else "false",
+                "destinations": ",".join(destinations),
             },
         )
     if submission["target"] != "meta":

@@ -6,7 +6,7 @@
  */
 
 const ALLOWED_ORIGIN = "https://hsintiger.github.io";
-const API_VERSION = "2026-08-06.substack-publish-now-v1";
+const API_VERSION = "2026-12-14.one-stop-submission-v1";
 const OWNER_RATE_LIMIT_PER_MINUTE = 10;
 const TARGETS = new Set(["meta", "substack"]);
 const SOURCE_TYPES = new Set(["url", "text", "youtube"]);
@@ -17,6 +17,21 @@ const IMAGE_MAX_B64 = 900_000; // 前端已縮到長邊 1600px 的 JPEG，一張
 const IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const META_MODES = new Set(["publish_now", "queue"]);
 const PLATFORMS = new Set(["facebook", "instagram", "threads"]);
+// 2026-12-14 一站式投稿：Substack 投稿可以多選目的地。文章草稿／直發看 mode，其餘放在 platforms。
+const SUBSTACK_MODES = new Set(["draft", "draft_priority", "publish_now", "social_only"]);
+const SUBSTACK_DESTINATIONS = new Set(["facebook", "substack_note"]);
+// 錄音：前端切成 ≤900KB 的 base64 段，一段一個請求上傳，存在 submission_images（idx ≥ 100）。
+const AUDIO_MIMES = new Set([
+  "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/aac", "audio/mpeg", "audio/mp3",
+  "audio/wav", "audio/x-wav", "audio/webm", "audio/ogg",
+]);
+const AUDIO_CHUNK_B64 = 900_000;
+const AUDIO_MAX_CHUNKS = 16;
+const AUDIO_IDX_BASE = 100;
+const AUDIO_ROLES = new Set(["material", "view"]);
+// Note 一律主編看過全文按「貼」才貼：Mac 寫好回報 proposal → 主編在投稿紀錄按貼 → Mac 取回、貼出、回報。
+const NOTE_EVENT_ACTIONS = ["note_proposed", "note_decision", "note_posted", "note_failed", "fb_result"];
+const NOTE_TEXT_MAX = 2000;
 const WATCHDOG_REPOSITORY = "HsinTiger/news-radar";
 const WATCHDOG_WORKFLOW = "adaptive-scheduler.yml";
 const POLLER_WORKFLOW = "submission-poller.yml";
@@ -125,6 +140,25 @@ export default {
       if (request.method === "GET" && imagesMatch) {
         await requireToken(request, env.OWNER_TOKEN, "owner");
         return await submissionImages(env, imagesMatch[1], cors);
+      }
+      // 2026-12-14 一站式投稿：錄音分段上傳、Note 提案／主編按貼／Mac 回報、FB 結果
+      const audioMatch = url.pathname.match(/^\/api\/submissions\/([A-Za-z0-9_-]{8,80})\/audio$/);
+      if (audioMatch && (request.method === "POST" || request.method === "GET")) {
+        await requireToken(request, env.OWNER_TOKEN, "owner");
+        return request.method === "POST"
+          ? await uploadAudioChunk(request, env, audioMatch[1], cors)
+          : await submissionAudio(env, audioMatch[1], cors);
+      }
+      const socialMatch = url.pathname.match(
+        /^\/api\/submissions\/([A-Za-z0-9_-]{8,80})\/(note-proposal|note-decision|note-result|fb-result)$/,
+      );
+      if (request.method === "POST" && socialMatch) {
+        await requireToken(request, env.OWNER_TOKEN, "owner");
+        return await recordSocialStep(request, env, socialMatch[1], socialMatch[2], cors);
+      }
+      if (request.method === "GET" && url.pathname === "/api/notes/approved") {
+        await requireToken(request, env.OWNER_TOKEN, "owner");
+        return await listApprovedNotes(env, cors);
       }
       const regenerateMatch = url.pathname.match(
         /^\/api\/submissions\/([A-Za-z0-9_-]{8,80})\/regenerate$/,
@@ -451,9 +485,178 @@ function cleanImages(value, target) {
   });
 }
 
+function cleanAudioAnnouncement(value, target) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) throw new HTTPError(400, "audio must be an object", "invalid_input");
+  if (target !== "substack") throw new HTTPError(400, "audio is only supported for Substack", "invalid_input");
+  const mime = cleanString(value.mime, "audio.mime", 30, true);
+  if (!AUDIO_MIMES.has(mime)) throw new HTTPError(400, "unsupported audio type", "invalid_input");
+  const chunks = Number(value.chunks);
+  if (!Number.isInteger(chunks) || chunks < 1 || chunks > AUDIO_MAX_CHUNKS) {
+    throw new HTTPError(400, `audio must be 1–${AUDIO_MAX_CHUNKS} chunks`, "invalid_input");
+  }
+  const role = cleanString(value.role, "audio.role", 20) || "view";
+  if (!AUDIO_ROLES.has(role)) throw new HTTPError(400, "audio.role must be material or view", "invalid_input");
+  return { mime, chunks, role };
+}
+
+async function uploadAudioChunk(request, env, id, cors) {
+  const body = await bodyJson(request, AUDIO_CHUNK_B64 + 10_000);
+  const idx = Number(body.idx);
+  const mime = cleanString(body.mime, "mime", 30, true);
+  const data = typeof body.data === "string" ? body.data : "";
+  if (!AUDIO_MIMES.has(mime)) throw new HTTPError(400, "unsupported audio type", "invalid_input");
+  if (!data || data.length > AUDIO_CHUNK_B64 || !/^[A-Za-z0-9+/=]+$/.test(data)) {
+    throw new HTTPError(400, "audio chunk is empty, too large, or not base64", "invalid_input");
+  }
+  const row = await env.DB.prepare("SELECT status,content FROM submissions WHERE id=?").bind(id).first();
+  if (!row) throw new HTTPError(404, "submission not found", "not_found");
+  const marker = /\[\[AUDIO:[A-Za-z0-9_-]+:(\d+):(?:material|view)\]\]/.exec(row.content || "");
+  const total = marker ? Number(marker[1]) : 0;
+  if (!total) throw new HTTPError(409, "this submission has no audio", "invalid_transition");
+  if (!Number.isInteger(idx) || idx < 0 || idx >= total) throw new HTTPError(400, "invalid audio chunk index", "invalid_input");
+  if (row.status !== "uploading") {
+    return reply({ ok: true, duplicate: true, total, status: row.status }, 200, cors);
+  }
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO submission_images(submission_id,idx,mime,data_b64,created_at) VALUES(?,?,?,?,?)",
+  ).bind(id, AUDIO_IDX_BASE + idx, mime, data, now).run();
+  const counted = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM submission_images WHERE submission_id=? AND idx >= ${AUDIO_IDX_BASE}`,
+  ).bind(id).first();
+  const received = Number(counted?.n || 0);
+  if (received < total) return reply({ ok: true, received, total, status: "uploading" }, 200, cors);
+  const updated = await env.DB.prepare(
+    "UPDATE submissions SET status='queued',updated_at=? WHERE id=? AND status='uploading'",
+  ).bind(now, id).run();
+  if (Number(updated.meta?.changes || 0) === 1) {
+    await audit(env, "owner", "audio_uploaded", id, "queued", { chunks: total });
+    await nudgeSubmissionPoller(env, id);
+  }
+  return reply({ ok: true, received, total, status: "queued" }, 200, cors);
+}
+
+async function submissionAudio(env, id, cors) {
+  const { results } = await env.DB.prepare(
+    `SELECT idx,mime,data_b64 FROM submission_images WHERE submission_id=? AND idx >= ${AUDIO_IDX_BASE} ORDER BY idx`,
+  ).bind(id).all();
+  return reply({ ok: true, chunks: results }, 200, cors);
+}
+
+function metaOf(row) {
+  try { return JSON.parse(row.metadata_json || "{}") || {}; } catch { return {}; }
+}
+
+async function socialEvents(env, sinceIso) {
+  const actions = NOTE_EVENT_ACTIONS.map(() => "?").join(",");
+  const { results } = await env.DB.prepare(
+    `SELECT id,actor,action,subject_id,status,metadata_json,created_at FROM audit_events
+      WHERE actor IN ('mac','owner') AND action IN (${actions}) AND created_at >= ?
+      ORDER BY id`,
+  ).bind(...NOTE_EVENT_ACTIONS, sinceIso).all();
+  return results;
+}
+
+function deriveSocial(events) {
+  const out = new Map();
+  for (const ev of events) {
+    const state = out.get(ev.subject_id) || {};
+    const meta = metaOf(ev);
+    if (ev.action === "note_proposed") {
+      state.note = { state: "proposed", proposal_id: ev.id, text: meta.text || "", at: ev.created_at };
+    } else if (ev.action === "note_decision" && state.note && Number(meta.proposal_id) === state.note.proposal_id) {
+      state.note = { ...state.note, state: ev.status === "post" ? "approved" : "skipped", at: ev.created_at };
+    } else if (ev.action === "note_posted" && state.note) {
+      state.note = { ...state.note, state: "posted", url: meta.url || null, at: ev.created_at };
+    } else if (ev.action === "note_failed") {
+      const approved = state.note && state.note.state === "approved";
+      state.note = { ...(state.note || {}), state: approved ? "post_failed" : "failed", error: meta.error || "", at: ev.created_at };
+    } else if (ev.action === "fb_result") {
+      state.fb = { state: ev.status, url: meta.url || null, detail: meta.detail || "", at: ev.created_at };
+    }
+    out.set(ev.subject_id, state);
+  }
+  return out;
+}
+
+// 投稿資料本身的 note 欄位是主編寫的角度與想法，Note／FB 的狀態另外放在 note_post／fb_post，不能蓋掉
+function socialFields(state) {
+  if (!state) return {};
+  return { ...(state.note ? { note_post: state.note } : {}), ...(state.fb ? { fb_post: state.fb } : {}) };
+}
+
+async function socialStates(env, rows) {
+  if (!rows || !rows.length) return new Map();
+  const oldest = rows.reduce((min, row) => (row.created_at < min ? row.created_at : min), rows[0].created_at);
+  return deriveSocial(await socialEvents(env, oldest));
+}
+
+async function recordSocialStep(request, env, id, step, cors) {
+  const body = await bodyJson(request, 20_000);
+  const row = await env.DB.prepare("SELECT id,target,platforms_json,created_at FROM submissions WHERE id=?").bind(id).first();
+  if (!row) throw new HTTPError(404, "submission not found", "not_found");
+  const platforms = JSON.parse(row.platforms_json || "[]");
+  const current = deriveSocial(await socialEvents(env, row.created_at)).get(id) || {};
+  if (step === "fb-result") {
+    const status = cleanString(body.status, "status", 20, true);
+    if (!new Set(["posted", "queued", "failed", "skipped"]).has(status)) throw new HTTPError(400, "invalid status", "invalid_input");
+    await audit(env, "mac", "fb_result", id, status, {
+      url: cleanString(body.url, "url", 500), detail: cleanString(body.detail, "detail", 500),
+    });
+    return reply({ ok: true }, 200, cors);
+  }
+  if (!platforms.includes("substack_note")) throw new HTTPError(409, "this submission did not ask for a Note", "invalid_transition");
+  if (step === "note-proposal") {
+    const error = cleanString(body.error, "error", 500);
+    if (error) {
+      await audit(env, "mac", "note_failed", id, "failed", { error });
+      return reply({ ok: true, state: "failed" }, 200, cors);
+    }
+    const text = cleanString(body.text, "text", NOTE_TEXT_MAX, true);
+    await audit(env, "mac", "note_proposed", id, "proposed", { text });
+    return reply({ ok: true, state: "proposed" }, 200, cors);
+  }
+  if (step === "note-decision") {
+    const decision = cleanString(body.decision, "decision", 10, true);
+    if (decision !== "post" && decision !== "skip") throw new HTTPError(400, "decision must be post or skip", "invalid_input");
+    const proposalId = Number(body.proposal_id);
+    // 只能決定「你眼前那一版」：Mac 若剛好又送來新版本，舊畫面上的按鈕不能把新版本貼出去
+    if (!current.note || !["proposed", "post_failed"].includes(current.note.state) || current.note.proposal_id !== proposalId) {
+      throw new HTTPError(409, "this Note is no longer waiting for your decision", "invalid_transition");
+    }
+    await audit(env, "owner", "note_decision", id, decision, { proposal_id: proposalId });
+    return reply({ ok: true, state: decision === "post" ? "approved" : "skipped" }, 200, cors);
+  }
+  // note-result（Mac 貼完回報）
+  const status = cleanString(body.status, "status", 20, true);
+  if (status !== "posted" && status !== "failed") throw new HTTPError(400, "status must be posted or failed", "invalid_input");
+  if (!current.note || current.note.state !== "approved") {
+    throw new HTTPError(409, "this Note was not approved", "invalid_transition");
+  }
+  if (status === "posted") {
+    await audit(env, "mac", "note_posted", id, "posted", { url: cleanString(body.url, "url", 500), proposal_id: current.note.proposal_id });
+  } else {
+    await audit(env, "mac", "note_failed", id, "failed", { error: cleanString(body.error, "error", 500) });
+  }
+  return reply({ ok: true, state: status === "posted" ? "posted" : "post_failed" }, 200, cors);
+}
+
+async function listApprovedNotes(env, cors) {
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const states = deriveSocial(await socialEvents(env, since));
+  const notes = [];
+  for (const [submissionId, state] of states) {
+    if (state.note && state.note.state === "approved") {
+      notes.push({ submission_id: submissionId, proposal_id: state.note.proposal_id, text: state.note.text });
+    }
+  }
+  return reply({ ok: true, notes }, 200, cors);
+}
+
 async function submissionImages(env, submissionId, cors) {
   const { results } = await env.DB.prepare(
-    "SELECT idx,mime,data_b64 FROM submission_images WHERE submission_id=? ORDER BY idx",
+    `SELECT idx,mime,data_b64 FROM submission_images WHERE submission_id=? AND idx < ${AUDIO_IDX_BASE} ORDER BY idx`,
   )
     .bind(submissionId)
     .all();
@@ -527,12 +730,13 @@ async function createSubmission(request, env, cors) {
     throw new HTTPError(400, "source_type must be url, text, or youtube", "invalid_input");
   }
   const images = cleanImages(body.images, target);
-  // 截圖投稿可以不附文字：素材就是圖。內容開頭放一個標記，Mac 端寫稿前換成辨識出來的文字。
-  const content = cleanString(body.content, "content", 50_000, images.length === 0);
+  const audio = cleanAudioAnnouncement(body.audio, target);
+  // 截圖、錄音投稿可以不附文字：素材就是圖或聲音。內容開頭放標記，Mac 端寫稿前換成辨識出來的文字。
+  const content = cleanString(body.content, "content", 50_000, images.length === 0 && !audio);
   const note = cleanString(body.note, "note", NOTE_MAX);
   let mode = cleanString(body.mode, "mode", 20) || (target === "substack" ? "draft" : "queue");
-  if (target === "substack" && !new Set(["draft", "draft_priority", "publish_now"]).has(mode)) {
-    throw new HTTPError(400, "Substack mode must be draft, draft_priority, or publish_now", "invalid_input");
+  if (target === "substack" && !SUBSTACK_MODES.has(mode)) {
+    throw new HTTPError(400, "Substack mode must be draft, draft_priority, publish_now, or social_only", "invalid_input");
   }
   if (target === "meta" && !META_MODES.has(mode)) {
     throw new HTTPError(400, "Meta mode must be publish_now or queue", "invalid_input");
@@ -581,13 +785,17 @@ async function createSubmission(request, env, cors) {
       );
     }
   }
-  let platforms = target === "meta" ? body.platforms : [];
+  let platforms = body.platforms === undefined || body.platforms === null ? [] : body.platforms;
   if (!Array.isArray(platforms)) throw new HTTPError(400, "platforms must be an array", "invalid_input");
   platforms = [...new Set(platforms.map((value) => cleanString(value, "platform", 20)))];
-  if (platforms.some((platform) => !PLATFORMS.has(platform))) {
-    throw new HTTPError(400, "unknown Meta platform", "invalid_input");
+  const allowedPlatforms = target === "meta" ? PLATFORMS : SUBSTACK_DESTINATIONS;
+  if (platforms.some((platform) => !allowedPlatforms.has(platform))) {
+    throw new HTTPError(400, target === "meta" ? "unknown Meta platform" : "unknown Substack destination", "invalid_input");
   }
   if (target === "meta" && platforms.length === 0) platforms = ["threads"];
+  if (target === "substack" && mode === "social_only" && platforms.length === 0) {
+    throw new HTTPError(400, "pick at least one destination", "invalid_input");
+  }
   const idempotencyKey = cleanString(
     request.headers.get("Idempotency-Key") || body.idempotency_key,
     "idempotency_key",
@@ -599,6 +807,13 @@ async function createSubmission(request, env, cors) {
   }
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+  const markers = [
+    images.length ? `[[SCREENSHOTS:${id}:${images.length}]]` : "",
+    audio ? `[[AUDIO:${id}:${audio.chunks}:${audio.role}]]` : "",
+  ].filter(Boolean).join("\n");
+  const storedContent = markers ? `${markers}\n\n${content}` : content;
+  // 有錄音：先停在 uploading，等每一段都上傳完才變 queued，免得雲端在檔案還沒傳完就領走
+  const initialStatus = audio ? "uploading" : "queued";
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -610,12 +825,12 @@ async function createSubmission(request, env, cors) {
         id,
         idempotencyKey,
         target,
-        images.length ? "text" : sourceType,
-        images.length ? `[[SCREENSHOTS:${id}:${images.length}]]\n\n${content}` : content,
+        images.length || audio ? "text" : sourceType,
+        storedContent,
         note,
         JSON.stringify(platforms),
         mode,
-        "queued",
+        initialStatus,
         now,
         now,
       ),
@@ -626,7 +841,10 @@ async function createSubmission(request, env, cors) {
       ),
       env.DB.prepare(
         "INSERT INTO audit_events(actor,action,subject_id,status,metadata_json,created_at) VALUES('owner','create_submission',?,'accepted',?,?)",
-      ).bind(id, JSON.stringify({ target, source_type: sourceType, mode, platforms }), now),
+      ).bind(id, JSON.stringify({
+        target, source_type: sourceType, mode, platforms,
+        ...(audio ? { audio: { mime: audio.mime, chunks: audio.chunks, role: audio.role } } : {}),
+      }), now),
     ]);
   } catch (error) {
     if (String(error).includes("UNIQUE constraint failed")) {
@@ -642,9 +860,13 @@ async function createSubmission(request, env, cors) {
   // Immediate hand-off; the */5 cron remains the fallback. Awaited (not
   // waitUntil) so the nudge is guaranteed to be attempted before the response,
   // and swallowed internally so it can never fail an accepted submission.
-  await nudgeSubmissionPoller(env, id);
+  if (initialStatus === "queued") await nudgeSubmissionPoller(env, id);
   return reply(
-    { ok: true, submission: { id, target, status: "queued", mode, platforms, created_at: now } },
+    {
+      ok: true,
+      submission: { id, target, status: initialStatus, mode, platforms, created_at: now },
+      ...(audio ? { audio_upload: { chunks: audio.chunks, max_chunk_b64: AUDIO_CHUNK_B64 } } : {}),
+    },
     202,
     cors,
   );
@@ -740,6 +962,7 @@ async function listSubmissions(url, env, cors) {
   )
     .bind(limit)
     .all();
+  const social = await socialStates(env, results);
   return reply(
     {
       ok: true,
@@ -747,6 +970,7 @@ async function listSubmissions(url, env, cors) {
         ...row,
         platforms: JSON.parse(row.platforms_json || "[]"),
         platforms_json: undefined,
+        ...socialFields(social.get(row.id)),
       })),
     },
     200,
@@ -1519,6 +1743,7 @@ async function dashboard(env, cors) {
   } catch (_error) {
     editorialContract = {};
   }
+  const social = await socialStates(env, recentSubmissions.results);
   return reply(
     {
       ok: true,
@@ -1534,6 +1759,7 @@ async function dashboard(env, cors) {
         ...row,
         platforms: JSON.parse(row.platforms_json || "[]"),
         platforms_json: undefined,
+        ...socialFields(social.get(row.id)),
       })),
       platforms: posts.results,
       recent_posts: recentPosts.results,

@@ -49,6 +49,11 @@ on:
         required: false
         default: "false"
         type: string
+      destinations:
+        description: "一站式投稿要發到哪裡：article／fb／note，逗號分隔（空的＝只寫文章）"
+        required: false
+        default: ""
+        type: string
 
 # 原本跟其他正式流程共用 news-radar-production 一組。GitHub 一組最多「1 個在跑＋1 個
 # 排隊」，再來的會把排隊中的取消——2026-10-08 一分鐘內按 5 筆重產，3 筆被取消，而被取消
@@ -109,6 +114,7 @@ jobs:
           # 裡面只要有引號或 $ 就會把指令弄壞（2026-11-13）。
           SUBMISSION_CONTENT: ${{ inputs.content }}
           SUBMISSION_NOTE: ${{ inputs.note }}
+          SUBMISSION_DESTINATIONS: ${{ inputs.destinations }}
         run: |
           case "${{ inputs.source_type }}" in
             url)     FLAG=--url ;;
@@ -126,7 +132,8 @@ jobs:
           python scripts/submit_substack.py \
             "$FLAG" "$SUBMISSION_CONTENT" \
             --note "$SUBMISSION_NOTE" \
-            --submission-id "${{ inputs.submission_id }}" $IMM $PUB $VAR 2>&1
+            --submission-id "${{ inputs.submission_id }}" \
+            --destinations "$SUBMISSION_DESTINATIONS" $IMM $PUB $VAR 2>&1
 
       - name: Persist verified runtime state
         id: persist

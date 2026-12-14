@@ -37,7 +37,7 @@ EXPERIENCES = """## E9 存錢
 """
 
 GOOD = ("一月我寫過一句話：存錢最難的不是收入太少，而是每個月都想先犒賞自己。\n\n"
-        "我的 AI 同事拿這句回來問我，現在還這樣想嗎？我的答案是更確定了。先存再花，比較守得住。\n\n"
+        "瑞瑞拿這句回來問我，現在還這樣想嗎？我的答案是更確定了。先存再花，比較守得住。\n\n"
         "我現在的做法很土：薪水一進來先轉走，剩下的才是能花的錢。這樣就不用每個月跟自己討價還價。\n\n"
         "你的錢，是先存再花，還是先花再存？")
 
@@ -84,7 +84,7 @@ def test_a_grounded_note_passes(private):
     (GOOD.replace("我現在的做法", "我同事說我現在的做法"), "同事"),
     (GOOD.replace("我現在的做法", "我十年來的做法"), "時間或數量"),
     (GOOD.replace("我的答案是", "我選的選項是"), "幕後"),
-    (GOOD.replace("我的 AI 同事", "Gemini"), "模型名稱"),
+    (GOOD.replace("瑞瑞拿這句", "Gemini 拿這句"), "模型名稱"),
     (GOOD.replace("是先存再花，還是先花再存？", "先存再花比較好。"), "最後一段"),
     (GOOD.replace("先存再花，比較守得住。", "值得注意的是，先存再花比較守得住。"), "AI 套話"),
 ])
@@ -166,7 +166,16 @@ def test_default_poster_sends_no_link(private, monkeypatch):
 
 
 def test_notes_are_written_as_me_and_my_ai_colleague(private):
-    """2026-12-10 主編選定 Notes 寫法：「我和 AI 同事」的真實問答。"""
-    note = GOOD.replace("我的 AI 同事拿這句回來問我", "有人拿這句回來問我")
-    assert any("AI 同事" in i for i in nn.check(note, nn.material(DAY, NOON)))
+    """2026-12-10 主編選定 Notes 寫法：我和 AI 的真實問答；12-14 取名瑞瑞、不用再寫「AI 同事」。"""
+    note = GOOD.replace("瑞瑞拿這句回來問我", "有人拿這句回來問我")
+    assert any("瑞瑞" in i for i in nn.check(note, nn.material(DAY, NOON)))
     assert nn.check(GOOD, nn.material(DAY, NOON)) == []
+
+
+def test_ai_colleague_is_called_ruirui(private):
+    """2026-12-14 主編：AI 同事以後都要有名字，選了瑞瑞（封面那隻機器人）。"""
+    note = GOOD.replace("瑞瑞拿這句", "我的 AI 同事瑞瑞拿這句")
+    assert any("不用寫「AI 同事」" in i for i in nn.check(note, nn.material(DAY, NOON)))
+    note = GOOD.replace("瑞瑞拿這句", "同事瑞瑞拿這句")          # 不准讓人以為是真人同事
+    assert any("同事" in i for i in nn.check(note, nn.material(DAY, NOON)))
+    assert "瑞瑞" in nn.PROMPT

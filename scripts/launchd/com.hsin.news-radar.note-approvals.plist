@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hsin.news-radar.note-approvals</string>
+	<!-- 每 2 分鐘：貼出主編在投稿頁按過「貼」的 Note（一字不改），回報網址（2026-12-14 一站式投稿）
+	     註冊：cp scripts/launchd/com.hsin.news-radar.note-approvals.plist ~/Library/LaunchAgents/ &&
+	           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsin.news-radar.note-approvals.plist -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>cd /Users/hsin/news_radar &amp;&amp; .venv/bin/python -m substack_radar.submission_social post-approved</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>120</integer>
+	<key>StandardOutPath</key>
+	<string>/tmp/news-radar-note-approvals.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>/tmp/news-radar-note-approvals.err.log</string>
+</dict>
+</plist>

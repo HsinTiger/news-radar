@@ -2,18 +2,25 @@ import {
   DEFAULT_EDITORIAL_CONTRACT,
   PLATFORM_ORDER,
   TOKEN_KEY,
-  buildSubmissionPayload,
+  audioMime,
+  buildOneStopPayload,
   buildTrendSeries,
   deriveAttention,
+  destinationSummary,
+  destinationsToRoute,
   ensureExpectedSchedulerHealth,
+  fbView,
   forgetToken,
   isPendingStatus,
   normalizeEditorialContract,
+  noteView,
   platformSnapshot,
   readStoredToken,
   rememberToken,
+  splitBase64,
   summarizeRecentContent,
-} from "./ops-core.mjs?v=20261015-daily-publish";
+  validateOneStop,
+} from "./ops-core.mjs?v=20261214-one-stop";
 
 const API = "https://news-radar-submit.smartmmmoney.workers.dev";
 const WORKFLOWS_API = "https://api.github.com/repos/HsinTiger/news-radar/actions/runs?per_page=30";
@@ -27,10 +34,10 @@ const VIEW_COPY = {
   substack: ["EDITORIAL OPERATIONS", "Substack"],
   meta: ["META OPERATIONS", "Meta 三平台"],
   health: ["EVIDENCE & HEALTH", "資料健康"],
-  submit: ["OWNER INBOX", "新增投稿"],
+  submit: ["OWNER INBOX", "一站式投稿"],
 };
 const STATUS_COPY = {
-  queued: "等待處理", claimed: "已領取", dispatched: "已派送", processing: "處理中",
+  uploading: "錄音上傳中", queued: "等待處理", claimed: "已領取", dispatched: "已派送", processing: "處理中",
   content_queued: "內容已入列", source_queued: "素材已入列", draft_created: "遠端草稿已建立",
   local_written: "本地文章已寫成", published: "已發布", partial: "部分完成",
   quality_held: "品質閘門暫停", failed: "失敗", rejected: "已拒絕", unknown: "未知",
@@ -38,7 +45,7 @@ const STATUS_COPY = {
 };
 const MODE_COPY = {
   draft: "草稿", draft_priority: "優先草稿", publish_now: "立即發布",
-  draft_variant: "重產新版本", queue: "排程",
+  draft_variant: "重產新版本", queue: "排程", social_only: "只發 Note／FB",
 };
 const SOURCE_COPY = {youtube: "YouTube", url: "網址", text: "全文"};
 const HEALTH_COPY = {
@@ -58,6 +65,13 @@ const state = {
   trendMetric: "actions",
   privateError: "",
   refreshTimer: null,
+  audioBlob: null,
+  audioLabel: "",
+  mediaRecorder: null,
+  mediaStream: null,
+  recordChunks: [],
+  recordTimer: null,
+  recordStartedAt: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -675,6 +689,35 @@ function renderWorkflows() {
   });
 }
 
+function historyTitle(row) {
+  const firstLine = String(row?.note || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^【(?:角度|我的想法)】\s*/, "").trim())
+    .find(Boolean);
+  if (!firstLine) return "投稿素材";
+  return firstLine.slice(0, 40);
+}
+
+async function decideNote(submissionId, proposalId, decision, buttons = []) {
+  if (!state.dashboard || !currentToken()) {
+    historyMessage("請先解鎖營運資料。", "bad");
+    return;
+  }
+  buttons.forEach((btn) => { btn.disabled = true; });
+  try {
+    await request(`/api/submissions/${encodeURIComponent(submissionId)}/note-decision`, {
+      method: "POST",
+      body: JSON.stringify({decision, proposal_id: proposalId}),
+    });
+    historyMessage(decision === "post" ? "已按「貼」，幾分鐘內會貼出這則 Note。" : "已標記這則 Note 不貼。", "good");
+    await loadPrivateData(currentToken(), {quiet: true});
+  } catch (error) {
+    if (error.status === 401) showAuthNotice(error.message);
+    historyMessage(`Note 決定未送出：${error.message}`, "bad");
+    buttons.forEach((btn) => { if (btn.isConnected) btn.disabled = false; });
+  }
+}
+
 function renderHistory() {
   const box = $("submission-history");
   clear(box);
@@ -683,18 +726,58 @@ function renderHistory() {
   rows.slice(0, 15).forEach((row) => {
     const item = node("article", "history-row");
     const head = node("div", "history-head");
-    const title = node("strong", "", row.note || (row.target === "substack" ? "Substack 素材" : "Meta 素材"));
+    const title = node("strong", "", historyTitle(row));
     if (row.regenerated_from) title.append(node("span", "lineage-chip", "↻ 重產版本"));
     head.append(title, node("time", "", age(row.created_at)));
-    const route = `${row.target === "substack" ? "Substack" : "Meta"} · ${SOURCE_COPY[row.source_type] || row.source_type} · ${MODE_COPY[row.requested_mode] || row.requested_mode}`;
+    const summary = destinationSummary(row);
+    const sourceLabel = SOURCE_COPY[row.source_type] || row.source_type || "素材";
+    const route = summary ? `${summary} · ${sourceLabel}` : sourceLabel;
     item.append(head, node("p", "", route), statusChip(row.status));
     if (row.result_url) {
-      const link = node("a", "", "查看公開文章");
+      const link = node("a", "history-link", "查看公開文章");
       link.href = row.result_url; link.target = "_blank"; link.rel = "noreferrer";
-      item.append(link);
+      const linkRow = node("p", "history-substatus");
+      linkRow.append(link);
+      item.append(linkRow);
+    }
+    const nv = noteView(row);
+    if (nv) {
+      const noteBox = node("div", "history-note");
+      const noteLine = node("p", "history-substatus", nv.label);
+      if (nv.url) {
+        const link = node("a", "history-link", "看 Note");
+        link.href = nv.url; link.target = "_blank"; link.rel = "noreferrer";
+        noteLine.append(" · ", link);
+      }
+      noteBox.append(noteLine);
+      if (nv.text) {
+        noteBox.append(node("blockquote", "note-proposal", nv.text));
+      }
+      if (nv.canDecide) {
+        const actions = node("div", "note-actions");
+        const postBtn = node("button", "button button-primary", "貼");
+        postBtn.type = "button";
+        const skipBtn = node("button", "button button-quiet", "不貼");
+        skipBtn.type = "button";
+        postBtn.addEventListener("click", () => decideNote(row.id, nv.proposalId, "post", [postBtn, skipBtn]));
+        skipBtn.addEventListener("click", () => decideNote(row.id, nv.proposalId, "skip", [postBtn, skipBtn]));
+        actions.append(postBtn, skipBtn);
+        noteBox.append(actions);
+      }
+      item.append(noteBox);
+    }
+    const fv = fbView(row);
+    if (fv) {
+      const fbLine = node("p", "history-substatus", fv.label);
+      if (fv.url) {
+        const link = node("a", "history-link", "看 FB 貼文");
+        link.href = fv.url; link.target = "_blank"; link.rel = "noreferrer";
+        fbLine.append(" · ", link);
+      }
+      item.append(fbLine);
     }
     if (row.error) item.append(node("p", "history-error", row.error));
-    if (row.target === "substack") item.append(historyActions(row));
+    if (row.target === "substack" && row.requested_mode !== "social_only") item.append(historyActions(row));
     box.append(item);
   });
 }
@@ -711,54 +794,67 @@ function renderPrivateViews() {
   updateSubmissionUi();
 }
 
-function selected(name) {
-  return document.querySelector(`input[name="${name}"]:checked`)?.value || "";
+function selectedDestinations() {
+  return [...document.querySelectorAll('input[name="destination"]:checked')].map((input) => input.value);
+}
+
+function selectedAudioRole() {
+  return document.querySelector('input[name="audio-role"]:checked')?.value || "view";
+}
+
+function currentDestinationSummary(destinations = selectedDestinations()) {
+  if (!destinations.length) return "";
+  const {mode, platforms} = destinationsToRoute(destinations);
+  return destinationSummary({target: "substack", requested_mode: mode, platforms});
 }
 
 function submissionButtonCopy() {
-  if (selected("target") === "substack") {
-    return selected("substack-mode") === "publish_now" ? "立即發布到 Substack" : "立即建立 Substack 草稿";
+  const summary = currentDestinationSummary();
+  return summary ? `送出（${summary}）` : "送出";
+}
+
+function submissionRouteCopy(destinations = selectedDestinations()) {
+  if (!destinations.length) return "還沒勾要發到哪裡。";
+  const set = new Set(destinations);
+  const parts = [];
+  if (set.has("publish")) {
+    parts.push("寫一篇文章通過品質閘門後直接公開，並寄信給訂閱者");
+  } else if (set.has("draft")) {
+    parts.push("寫一篇文章存成 Substack 草稿");
   }
-  return selected("meta-mode") === "publish_now" ? "立即發布到 Meta" : "排入 Meta 佇列";
+  if (set.has("note")) {
+    parts.push("瑞瑞寫一則 Note，你按「貼」才貼");
+  }
+  if (set.has("fb")) {
+    parts.push("寫 FB 版排進發文時段");
+  }
+  return `${parts.join("；")}。`;
+}
+
+function handleDestinationChange(event) {
+  const target = event.target;
+  if (target?.value === "draft" && target.checked) {
+    const publish = document.querySelector('input[name="destination"][value="publish"]');
+    if (publish) publish.checked = false;
+  } else if (target?.value === "publish" && target.checked) {
+    const draft = document.querySelector('input[name="destination"][value="draft"]');
+    if (draft) draft.checked = false;
+  }
+  updateSubmissionUi();
 }
 
 function updateSubmissionUi() {
-  const target = selected("target") || "substack";
-  const source = selected("source") || "url";
-  const meta = target === "meta";
-  $("substack-options").hidden = meta;
-  $("submission-view-field").hidden = meta;
-  $("submission-hint").hidden = meta;
-  $("meta-options").hidden = !meta;
-  $("source-line-field").hidden = source === "text" || source === "image";
-  $("source-text-field").hidden = source !== "text" && source !== "image";
-  $("source-image-field").hidden = source !== "image";
-  $("source-image-option").hidden = meta;
-  $("source-line-label").textContent = source === "youtube" ? "YouTube 網址" : "來源網址";
-  $("source-line").placeholder = source === "youtube" ? "https://youtube.com/watch?v=…" : "https://…";
-  const ready = (state.dashboard?.automation || state.publicHealth?.automation || {}).meta_publish_now_ready === true;
-  const publishInput = document.querySelector('input[name="meta-mode"][value="publish_now"]');
-  publishInput.disabled = !ready;
-  if (!ready && publishInput.checked) document.querySelector('input[name="meta-mode"][value="queue"]').checked = true;
-  $("publish-now-help").textContent = ready
-    ? "Production runtime 顯示立即發布可用；送出後仍須等待三平台 post ID 回讀。"
-    : "Production runtime 未顯示 ready，因此只開放排入佇列。";
   const substackReady = (state.dashboard?.automation || state.publicHealth?.automation || {}).substack_publish_now_ready === true;
-  const substackPublishInput = document.querySelector('input[name="substack-mode"][value="publish_now"]');
-  substackPublishInput.disabled = !substackReady;
-  if (!substackReady && substackPublishInput.checked) {
-    document.querySelector('input[name="substack-mode"][value="draft_priority"]').checked = true;
+  const publishInput = document.querySelector('input[name="destination"][value="publish"]');
+  if (publishInput) {
+    publishInput.disabled = !substackReady;
+    if (!substackReady && publishInput.checked) publishInput.checked = false;
   }
-  $("substack-publish-now-help").textContent = substackReady
+  $("publish-help").textContent = substackReady
     ? "立即發布入口已開放；Mac 寫稿與封面完成後才送出，只有公開 URL 與 post ID 回讀才算成功。"
-    : "Production runtime 未顯示立即發布就緒，因此目前只開放建立草稿。";
-  $("submission-route").textContent = target === "substack"
-    ? (selected("substack-mode") === "publish_now"
-      ? "這會立即進入 Mac 快速寫稿與發布流程；只有公開 URL 與 post ID 回讀後才算已發布。"
-      : "送出後立即進優先處理，不等早上排程；完成以遠端 draft ID 為準，不會公開發布。")
-    : (selected("meta-mode") === "publish_now"
-      ? "這會要求 production runtime 立即發布；平台送達仍以 post ID 為準。"
-      : "素材會先進入 Meta 佇列，不代表已經發布。 ");
+    : "Production runtime 未顯示立即發布就緒，因此目前無法勾選直發（僅在公開 URL 與 post ID 回讀就緒後開放）。";
+  const destinations = selectedDestinations();
+  $("submission-route").textContent = submissionRouteCopy(destinations);
   $("submit-button").disabled = !state.dashboard;
   $("submit-button").textContent = state.dashboard ? submissionButtonCopy() : "先解鎖再投稿";
 }
@@ -870,43 +966,196 @@ function shrinkImage(file) {
   });
 }
 
+function supportsRecording() {
+  return Boolean(navigator.mediaDevices?.getUserMedia && typeof window.MediaRecorder === "function");
+}
+
+function pickRecorderMime() {
+  const candidates = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
+  if (typeof window.MediaRecorder?.isTypeSupported !== "function") return "";
+  return candidates.find((mime) => window.MediaRecorder.isTypeSupported(mime)) || "";
+}
+
+function setPreparedAudio(blob, label) {
+  state.audioBlob = blob;
+  state.audioLabel = label;
+  if (!blob) {
+    $("audio-status").textContent = "";
+    $("audio-clear").hidden = true;
+    return;
+  }
+  const mb = (blob.size / (1024 * 1024)).toFixed(1);
+  $("audio-status").textContent = `已備好錄音：${label} · ${mb} MB`;
+  $("audio-clear").hidden = false;
+}
+
+function clearAudio() {
+  if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+    state.mediaRecorder.onstop = null;
+    state.mediaRecorder.stop();
+  }
+  clearInterval(state.recordTimer);
+  state.recordTimer = null;
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((track) => track.stop());
+    state.mediaStream = null;
+  }
+  state.mediaRecorder = null;
+  state.recordChunks = [];
+  $("record-button").textContent = "● 開始錄音";
+  $("record-button").classList.remove("is-recording");
+  $("source-audio").value = "";
+  setPreparedAudio(null, "");
+}
+
+async function toggleRecording() {
+  if (!supportsRecording()) return;
+  if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+    state.mediaRecorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const mimeType = pickRecorderMime();
+    const recorder = mimeType ? new MediaRecorder(stream, {mimeType}) : new MediaRecorder(stream);
+    state.mediaStream = stream;
+    state.mediaRecorder = recorder;
+    state.recordChunks = [];
+    state.recordStartedAt = Date.now();
+    $("record-button").textContent = "■ 停止錄音";
+    $("record-button").classList.add("is-recording");
+    $("audio-clear").hidden = true;
+    $("audio-status").textContent = "錄音中：0 秒";
+    clearInterval(state.recordTimer);
+    state.recordTimer = setInterval(() => {
+      const seconds = Math.max(0, Math.floor((Date.now() - state.recordStartedAt) / 1000));
+      $("audio-status").textContent = `錄音中：${seconds} 秒`;
+    }, 500);
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) state.recordChunks.push(event.data);
+    };
+    recorder.onstop = () => {
+      clearInterval(state.recordTimer);
+      state.recordTimer = null;
+      const elapsedSec = Math.max(1, Math.round((Date.now() - state.recordStartedAt) / 1000));
+      stream.getTracks().forEach((track) => track.stop());
+      state.mediaStream = null;
+      state.mediaRecorder = null;
+      $("record-button").textContent = "● 開始錄音";
+      $("record-button").classList.remove("is-recording");
+      const type = recorder.mimeType || mimeType || "audio/mp4";
+      const blob = new Blob(state.recordChunks, {type});
+      state.recordChunks = [];
+      if (blob.size > 0) {
+        $("source-audio").value = "";
+        setPreparedAudio(blob, `${elapsedSec} 秒`);
+      } else {
+        setPreparedAudio(null, "");
+      }
+    };
+    recorder.start();
+  } catch (error) {
+    formMessage(`無法開始錄音：${error.message || error}`, "bad");
+  }
+}
+
+function handleAudioFileChange() {
+  const file = $("source-audio").files?.[0] || null;
+  if (!file) return;
+  if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+    state.mediaRecorder.onstop = null;
+    state.mediaRecorder.stop();
+    clearInterval(state.recordTimer);
+    state.recordTimer = null;
+    if (state.mediaStream) {
+      state.mediaStream.getTracks().forEach((track) => track.stop());
+      state.mediaStream = null;
+    }
+    state.mediaRecorder = null;
+    $("record-button").textContent = "● 開始錄音";
+    $("record-button").classList.remove("is-recording");
+  }
+  setPreparedAudio(file, file.name || "音檔");
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const comma = raw.indexOf(",");
+      resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+    };
+    reader.onerror = () => reject(reader.error || new Error("錄音檔讀取失敗"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function submitMaterial(event) {
   event.preventDefault();
   if (!state.dashboard || !currentToken()) return formMessage("請先解鎖營運資料。", "bad");
-  const target = selected("target");
-  let sourceType = selected("source");
-  let images = [];
-  if (sourceType === "image") {
-    if (target !== "substack") return formMessage("截圖目前只支援送到 Substack。", "bad");
-    const files = [...$("source-images").files].slice(0, 6);
-    if (!files.length) return formMessage("請選擇至少一張截圖。", "bad");
-    formMessage("正在縮小截圖…", "");
-    try { images = await Promise.all(files.map(shrinkImage)); }
-    catch (error) { return formMessage(`截圖讀取失敗：${error.message || error}`, "bad"); }
+  if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+    return formMessage("請先按「■ 停止錄音」再送出。", "bad");
   }
-  // 截圖可以另外補一段文字（選填）；其餘形式照原本的欄位
-  const content = (sourceType === "url" || sourceType === "youtube" ? $("source-line").value : $("source-text").value).trim();
-  // 貼 YouTube 連結卻沒切到 YouTube：自動辨識（選錯會被當一般網頁抓，拿不到逐字稿）
-  if (sourceType === "url" && /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(content)) sourceType = "youtube";
-  const angle = $("submission-note").value.trim();
-  const view = target === "substack" ? $("submission-view").value.trim() : "";
-  // 兩欄合成一段送出（後端 substack_radar/hsin_brief.py 會拆開）；兩者都只給寫手看，不當標題
-  const note = view ? `【角度】${angle}\n【我的想法】${view}` : angle;
-  const platforms = [...document.querySelectorAll('input[name="platform"]:checked')].map((input) => input.value);
-  const metaMode = selected("meta-mode") || "queue";
-  const substackMode = selected("substack-mode") || "draft_priority";
-  if (!content && !images.length) return formMessage("請提供網址、YouTube、原始文字或截圖。", "bad");
-  if (target === "meta" && !platforms.length) return formMessage("Meta 至少要選一個平台。", "bad");
-  if (target === "meta" && metaMode === "publish_now" && sourceType === "text" && !note) return formMessage("立即發布純文字時，處理說明會作為編輯標題，不能留白。", "bad");
-  if (target === "meta" && metaMode === "publish_now" && sourceType === "text" && content.length < 80) return formMessage("立即發布純文字至少需要 80 字素材。", "bad");
+
+  const text = $("source-text").value;
+  const imageFiles = [...($("source-images").files || [])];
+  const audioBlob = state.audioBlob;
+  const destinations = selectedDestinations();
+  const angle = $("submission-note").value;
+  const view = $("submission-view").value;
+  const role = selectedAudioRole();
+
+  const validationError = validateOneStop({
+    text,
+    imageCount: imageFiles.length,
+    audioBytes: audioBlob ? audioBlob.size : 0,
+    destinations,
+  });
+  if (validationError) return formMessage(validationError, "bad");
+
+  if (destinations.includes("publish")) {
+    if (!window.confirm("文章寫完會直接公開，並寄信給所有訂閱者。確定要直發嗎？")) return;
+  }
 
   const button = $("submit-button");
   button.disabled = true;
   button.textContent = "正在送出…";
-  formMessage("正在建立可追蹤的投稿紀錄。", "");
   try {
-    const payload = buildSubmissionPayload({target, sourceType: images.length ? "text" : sourceType, content, note, platforms, metaMode, substackMode});
-    if (images.length) payload.images = images;
+    let images = [];
+    if (imageFiles.length) {
+      formMessage("正在縮小截圖…", "");
+      try {
+        images = await Promise.all(imageFiles.map(shrinkImage));
+      } catch (error) {
+        return formMessage(`截圖讀取失敗：${error.message || error}`, "bad");
+      }
+    }
+
+    let audioChunks = [];
+    let audioMeta = null;
+    let normalizedMime = "";
+    if (audioBlob) {
+      formMessage("正在準備錄音…", "");
+      try {
+        const b64 = await blobToBase64(audioBlob);
+        audioChunks = splitBase64(b64);
+        normalizedMime = audioMime(audioBlob.type);
+        audioMeta = {mime: normalizedMime, chunks: audioChunks.length, role};
+      } catch (error) {
+        return formMessage(`錄音讀取失敗：${error.message || error}`, "bad");
+      }
+    }
+
+    formMessage("正在建立可追蹤的投稿紀錄。", "");
+    const payload = buildOneStopPayload({
+      text,
+      angle,
+      view,
+      destinations,
+      images: images.length ? images : undefined,
+      audio: audioMeta,
+    });
     const idempotency = window.crypto?.randomUUID?.().replaceAll("-", "") || `owner${Date.now()}${Math.random().toString(16).slice(2)}`;
     const result = await request("/api/submissions", {
       method: "POST",
@@ -914,12 +1163,31 @@ async function submitMaterial(event) {
       body: JSON.stringify(payload),
     });
     const row = result.submission || {};
-    formMessage(`已建立投稿 ${row.id || "（ID 未回傳）"}\n目前狀態：${STATUS_COPY[row.status] || row.status || "未知"}`, "good");
-    $("source-line").value = "";
+
+    if (result.audio_upload && audioChunks.length) {
+      const total = audioChunks.length;
+      for (let idx = 0; idx < total; idx += 1) {
+        formMessage(`正在上傳錄音 ${idx + 1}/${total}…`, "");
+        try {
+          await request(`/api/submissions/${encodeURIComponent(row.id)}/audio`, {
+            method: "POST",
+            body: JSON.stringify({idx, mime: normalizedMime, data: audioChunks[idx]}),
+          });
+        } catch (error) {
+          if (error.status === 401) showAuthNotice(error.message);
+          formMessage(`錄音上傳中斷：${error.message || error}。請重新投稿。`, "bad");
+          return;
+        }
+      }
+    }
+
+    const destLabel = currentDestinationSummary(destinations);
+    formMessage(`已建立投稿 ${row.id || "（ID 未回傳）"}\n發送目的地：${destLabel}`, "good");
     $("source-text").value = "";
+    $("source-images").value = "";
+    clearAudio();
     $("submission-note").value = "";
     $("submission-view").value = "";
-    $("source-images").value = "";
     await loadPrivateData(currentToken(), {quiet: true});
   } catch (error) {
     if (error.status === 401) showAuthNotice(error.message);
@@ -1002,7 +1270,11 @@ function bindEvents() {
   $("regen-form").addEventListener("submit", submitRegen);
   $("forget-token").addEventListener("click", explicitForget);
   $("submission-form").addEventListener("submit", submitMaterial);
-  document.querySelectorAll('input[name="target"], input[name="source"], input[name="meta-mode"], input[name="substack-mode"]').forEach((input) => input.addEventListener("change", updateSubmissionUi));
+  document.querySelectorAll('input[name="destination"]').forEach((input) => input.addEventListener("change", handleDestinationChange));
+  if (!supportsRecording()) $("record-button").hidden = true;
+  $("record-button").addEventListener("click", toggleRecording);
+  $("source-audio").addEventListener("change", handleAudioFileChange);
+  $("audio-clear").addEventListener("click", clearAudio);
   $("metric-tabs").addEventListener("click", (event) => {
     const button = event.target.closest("[data-metric]");
     if (!button) return;

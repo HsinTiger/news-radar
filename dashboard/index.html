@@ -15,7 +15,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="投稿">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="styles.css?v=20261015-daily-publish">
+  <link rel="stylesheet" href="styles.css?v=20261214-one-stop">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要內容</a>
@@ -241,74 +241,81 @@
 
       <section class="view" data-view="submit" aria-labelledby="submit-heading" hidden>
         <div class="page-intro">
-          <div><p class="eyebrow">OWNER INBOX</p><h2 id="submit-heading">把素材送進正確的生產線</h2></div>
-          <p>這是一次性投稿入口，不是另一組早報／晚報排程。Substack 與 Meta 都只有在你明確選擇「立即發布」時才會公開。</p>
+          <div><p class="eyebrow">OWNER INBOX</p><h2 id="submit-heading">多媒體一站式投稿</h2></div>
+          <p>網址、YouTube、文字、截圖、錄音都能丟進同一次投稿，再多選要發到哪裡。Note 一律你看過全文按「貼」才貼，文章直發會寄信給訂閱者，FB 勾了才發。</p>
         </div>
 
         <section class="route-explainer" id="submission-boundary" aria-labelledby="submission-boundary-heading">
           <div class="route-explainer-heading">
-            <div><p class="eyebrow">ROUTE BOUNDARY</p><h2 id="submission-boundary-heading">一次性投稿不分早上、下午</h2></div>
-            <p><code>morning / evening</code> 只是舊 CLI 寫稿模式，不是投稿時段；這個頁面不會要求你選早上或下午。</p>
+            <div><p class="eyebrow">DESTINATIONS</p><h2 id="submission-boundary-heading">四個目的地，各自怎麼處理</h2></div>
+            <p>同一次投稿可多選目的地；文章草稿與直發只能二選一。Note 必須由你確認全文後按「貼」，直發會寄信給訂閱者，FB 勾了才會發。</p>
           </div>
-          <div class="route-grid">
-            <article><span>SUBSTACK</span><strong>立即進優先處理，不等早上排程</strong><p>預設建立草稿；選擇立即發布時，完成寫稿、封面與品質閘門後公開發布，最終以公開 URL 與 post ID 為準。</p></article>
-            <article><span>META · QUEUE</span><strong>預設排入佇列</strong><p>送出只代表素材入列，不代表 Facebook、Instagram 或 Threads 已發布。</p></article>
-            <article><span>META · NOW</span><strong>明確選擇才直接發布</strong><p>只有選擇「立即發布」才會直接送三平台，最終仍以各平台 post ID 回讀為準。</p></article>
+          <div class="route-grid route-grid-4">
+            <article><span>SUBSTACK NOTE</span><strong>瑞瑞寫好，你按「貼」才貼</strong><p>瑞瑞依素材寫好，投稿紀錄出現全文，你按「貼」才貼，不會自動貼出。</p></article>
+            <article><span>文章・草稿</span><strong>存成 Substack 草稿，不公開</strong><p>寫成 Hsin選觀點，存成 Substack 草稿，不公開。</p></article>
+            <article><span>文章・直發</span><strong>公開並寄信給訂閱者</strong><p>寫完通過品質閘門後直接公開，並寄信給訂閱者。</p></article>
+            <article><span>FB 貼文</span><strong>排進 FB 發文時段</strong><p>寫好 FB 版，排進 FB 發文時段 12:30／20:30。</p></article>
           </div>
         </section>
 
         <div class="submit-layout">
           <form class="panel submit-form" id="submission-form">
-            <fieldset>
-              <legend>要送去哪裡？</legend>
-              <div class="choice-cards">
-                <label><input type="radio" name="target" value="substack" checked><span><strong>Substack</strong><small>立即進優先處理；可建立草稿或明確選擇立即發布</small></span></label>
-                <label><input type="radio" name="target" value="meta"><span><strong>Meta 三平台</strong><small>進佇列，或在可用時立即發布</small></span></label>
+            <label class="field">
+              <span>網址或文字 <small>可以混著貼，YouTube 會自動辨識</small></span>
+              <textarea id="source-text" rows="6" placeholder="貼上網址、YouTube 連結或原始文字，不必先整理。"></textarea>
+            </label>
+
+            <label class="field">
+              <span>截圖 <small>選填・最多 6 張，會自動縮小後上傳</small></span>
+              <input id="source-images" type="file" accept="image/*" multiple>
+            </label>
+
+            <fieldset class="audio-fieldset">
+              <legend>錄音 <small>選填・可直接錄音或選取音檔（上限 12 MB）</small></legend>
+              <div class="audio-controls">
+                <button class="button button-quiet" id="record-button" type="button">● 開始錄音</button>
+                <label class="audio-file-label">
+                  <span>選擇音檔</span>
+                  <input id="source-audio" type="file" accept="audio/*">
+                </label>
+                <button class="button button-quiet" id="audio-clear" type="button" hidden>清除錄音</button>
+              </div>
+              <p class="field-help" id="audio-status" role="status"></p>
+              <div class="inline-choices audio-role-choices" role="radiogroup" aria-label="錄音用途">
+                <label><input type="radio" name="audio-role" value="view" checked><span>這段錄音是我的想法</span></label>
+                <label><input type="radio" name="audio-role" value="material"><span>這段錄音是素材</span></label>
               </div>
             </fieldset>
 
-            <fieldset>
-              <legend>素材形式</legend>
-              <div class="inline-choices">
-                <label><input type="radio" name="source" value="url" checked><span>網址</span></label>
-                <label><input type="radio" name="source" value="youtube"><span>YouTube</span></label>
-                <label><input type="radio" name="source" value="text"><span>貼上文字</span></label>
-                <label id="source-image-option"><input type="radio" name="source" value="image"><span>截圖</span></label>
-              </div>
-            </fieldset>
-
-            <label class="field" id="source-line-field"><span id="source-line-label">來源網址</span><input id="source-line" type="url" inputmode="url" placeholder="https://…" autocomplete="off"></label>
-            <label class="field" id="source-text-field" hidden><span>原始素材</span><textarea id="source-text" rows="8" placeholder="貼上值得延伸的內容，不必先整理。"></textarea></label>
-            <label class="field" id="source-image-field" hidden><span>截圖 <small>最多 6 張・會自動縮小後上傳，系統辨識圖上的文字當素材</small></span><input id="source-images" type="file" accept="image/*" multiple></label>
             <label class="field"><span id="submission-note-label">想從哪個角度切？ <small>選填・只給寫手看，不會出現在文章裡</small></span><textarea id="submission-note" rows="2" maxlength="600" placeholder="例如：不要被影片帶偏，借這個題材談資本主義後期的出路。"></textarea></label>
             <label class="field" id="submission-view-field"><span>我自己的想法或經歷 <small>選填・文章會以這段為主幹；個人經歷只會用你寫在這裡的</small></span><textarea id="submission-view" rows="6" maxlength="3200" placeholder="例如：我自己前幾年也在槓桿上吃過虧，後來才想通…"></textarea></label>
             <p class="field-help" id="submission-hint">素材只當引子：系統會自己找資料延伸，寫成原創的 Hsin選觀點，不是翻譯或摘要。貼 YouTube 連結會自動辨識。</p>
 
-            <fieldset id="substack-options">
-              <legend>Substack 發布設定</legend>
-              <div class="inline-choices mode-choices">
-                <label><input type="radio" name="substack-mode" value="draft_priority" checked><span>建立草稿</span></label>
-                <label id="substack-publish-now-option"><input type="radio" name="substack-mode" value="publish_now"><span>立即發布</span></label>
+            <fieldset class="destination-fieldset">
+              <legend>要發到哪裡？（可多選）</legend>
+              <div class="destination-grid">
+                <label>
+                  <input type="checkbox" name="destination" value="note">
+                  <span><strong>Substack Note</strong><small>瑞瑞寫好，你看過全文按「貼」才貼</small></span>
+                </label>
+                <label>
+                  <input type="checkbox" name="destination" value="draft" checked>
+                  <span><strong>文章・草稿</strong><small>存成 Substack 草稿，不公開</small></span>
+                </label>
+                <label>
+                  <input type="checkbox" name="destination" value="publish">
+                  <span><strong>文章・直發（寄信給訂閱者）</strong><small>通過品質閘門後直接公開並寄信</small></span>
+                </label>
+                <label>
+                  <input type="checkbox" name="destination" value="fb">
+                  <span><strong>FB 貼文</strong><small>排進 12:30／20:30 發文時段</small></span>
+                </label>
               </div>
-              <p class="field-help" id="substack-publish-now-help">正在確認 production runtime。</p>
-            </fieldset>
-
-            <fieldset id="meta-options" hidden>
-              <legend>Meta 發布設定</legend>
-              <div class="platform-choices">
-                <label><input type="checkbox" name="platform" value="facebook"><span>Facebook</span></label>
-                <label><input type="checkbox" name="platform" value="instagram"><span>Instagram</span></label>
-                <label><input type="checkbox" name="platform" value="threads" checked><span>Threads</span></label>
-              </div>
-              <div class="inline-choices mode-choices">
-                <label><input type="radio" name="meta-mode" value="queue" checked><span>排入佇列</span></label>
-                <label id="publish-now-option"><input type="radio" name="meta-mode" value="publish_now"><span>立即發布</span></label>
-              </div>
-              <p class="field-help" id="publish-now-help">正在確認 production runtime。</p>
+              <p class="field-help" id="publish-help">正在確認 production runtime。</p>
             </fieldset>
 
             <div class="submit-footer">
-              <p id="submission-route">送出後立即進優先處理，不等早上排程；預設只建立遠端草稿。</p>
+              <p id="submission-route">寫一篇文章存成 Substack 草稿。</p>
               <button class="button button-primary" id="submit-button" type="submit" disabled>先解鎖再投稿</button>
             </div>
             <div class="form-message" id="form-message" role="status" hidden></div>
@@ -358,6 +365,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="app.js?v=20261015-daily-publish"></script>
+  <script type="module" src="app.js?v=20261214-one-stop"></script>
 </body>
 </html>

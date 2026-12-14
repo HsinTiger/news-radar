@@ -179,8 +179,10 @@ def test_stale_target_prices_are_flagged():
 
 
 def test_fresh_sources_do_not_trigger_staleness():
+    from datetime import date, timedelta
     from substack_radar.evidence_gate import stale_claims
-    srcs = [{"publisher": "x", "url": "https://x.com/2026/08/13/a", "excerpt": "目標價1288元"}]
+    d = date.today() - timedelta(days=30)   # 原本寫死 2026-08-13，滿 120 天後就算過期，2026-12-14 起這個測試自己壞掉
+    srcs = [{"publisher": "x", "url": f"https://x.com/{d:%Y/%m/%d}/a", "excerpt": "目標價1288元"}]
     assert stale_claims("目標價 1,288 元。", srcs) == []
 
 

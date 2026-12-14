@@ -72,8 +72,7 @@ def _make_footer_blockquote() -> dict:
     tagline = BRAND_TAGLINE.strip("「」")
     return _make_bq(
         f"{tagline}\n\n"
-        f"📅 {PUBLIC_CADENCE}\n"
-        "💬 有想法？留言區聊聊。"
+        f"📅 {PUBLIC_CADENCE}"
     )
 
 

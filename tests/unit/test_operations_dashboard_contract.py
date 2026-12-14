@@ -48,19 +48,29 @@ def test_public_runtime_refreshes_submission_capabilities() -> None:
     assert "renderSubmissionMode" not in app
 
 
-def test_dashboard_explains_scheduled_and_one_time_submission_routes() -> None:
+def test_dashboard_offers_one_stop_submission() -> None:
+    """2026-12-14 主編：投稿頁改成多媒體一站式投稿，目的地可多選（Note／文章草稿／文章直發／FB）。"""
     html = (REPO / "dashboard" / "index.html").read_text(encoding="utf-8")
     app = (REPO / "dashboard" / "app.js").read_text(encoding="utf-8")
 
     assert 'id="editorial-plan"' in html
     assert "最近 7 天的 Podcast" in html
     assert "怎麼賺錢、優勢能否維持、財務是否支持" in html
-    assert "一次性投稿不分早上、下午" in html
-    assert "morning / evening" in html
-    assert "不是投稿時段" in html
-    assert "立即進優先處理，不等早上排程" in html
-    assert "Substack 與 Meta 都只有在你明確選擇「立即發布」時才會公開" in html
-    assert "立即發布到 Substack" in app
+    assert "一站式投稿" in html
+    for value in ("note", "draft", "publish", "fb"):
+        assert f'name="destination" value="{value}"' in html
+    assert "你看過全文按「貼」才貼" in html
+    assert "寄信給訂閱者" in html
+    for element in ('id="source-text"', 'id="source-images"', 'id="source-audio"', 'id="record-button"',
+                    'name="audio-role"', 'id="submission-view"', 'id="submission-note"', 'accept="audio/*"'):
+        assert element in html
+    for retired in ('name="target"', 'name="source"', 'name="substack-mode"', 'name="meta-mode"', 'name="platform"'):
+        assert retired not in html
+    assert "MediaRecorder" in app
+    assert "/note-decision" in app and "/audio" in app
+    for helper in ("buildOneStopPayload", "splitBase64", "noteView", "fbView", "destinationSummary", "validateOneStop"):
+        assert helper in app
+    assert "window.confirm" in app          # 直發會寄信給訂閱者，送出前要再確認一次
     assert "公開 URL 與 post ID" in app
 
 

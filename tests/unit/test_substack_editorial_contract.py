@@ -179,7 +179,8 @@ def test_reader_ready_article_removes_every_production_instruction(tmp_path) -> 
     assert text.index("第二段仍然是讀者需要的內容") < text.index("本文取材")
     # 2026-08-16：footer 收尾從「覺得我哪個判斷站不住，直接回信」改成留言邀請——
     # owner 覺得原句太銳利，像在下戰帖。
-    assert "有想法？留言區聊聊" in text
+    # 2026-12-14：拿掉頁尾制式的留言邀請——每篇結尾已經自己問讀者一個具體問題
+    assert "有想法？留言區聊聊" not in text
     for forbidden in (
         "視覺位置",
         "Path B",
@@ -349,7 +350,8 @@ def test_public_cadence_copy_matches_the_reader_facing_promise() -> None:
     每天產好幾篇草稿是我們自己的排程（緩衝），不是給讀者看的數字——2026-08-17 owner
     明確區分了這兩件事。"""
     # 2026-10-17 信哥：頁尾要帶「替讀者過濾出有意義資訊」的意涵；平日 Podcast、週末兩天各一篇公司拆解。
-    expected = "替你濾掉雜訊 · 一三五思想激盪 · 二四AI實戰 · 週末公司拆解"
+    # 2026-12-14 主編：發文表改成週一吹牛免稅、週四智取未來，頁尾照實寫
+    expected = "替你濾掉雜訊 · 每週一、四各一封"
 
     assert expected in compose.build_footer_block()
     assert promise_cover.SLOGAN == expected

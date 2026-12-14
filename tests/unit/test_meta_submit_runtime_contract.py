@@ -26,30 +26,32 @@ def test_direct_publish_sync_does_not_invent_submission_foreign_keys() -> None:
 
 
 def test_submit_ui_uses_runtime_instead_of_a_permanent_pause() -> None:
+    """2026-12-14 一站式投稿：Meta 三平台的立即發布不在投稿頁了（IG／Threads 已停，FB 改走 Mac 跟發），
+    文章直發仍照 runtime 開關，不是寫死暫停。"""
     page = (ROOT / "substack-submit" / "index.html").read_text(encoding="utf-8")
     dashboard = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
     app = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
 
     assert '../dashboard/?view=submit' in page
-    assert 'name="meta-mode" value="publish_now"' in dashboard
-    assert "meta_publish_now_ready === true" in app
-    assert "publishInput.disabled = !ready" in app
+    assert 'name="destination" value="publish"' in dashboard
+    assert "substack_publish_now_ready === true" in app
+    assert "publishInput.disabled = !substackReady" in app
     assert "目前正式發布仍為 paused" not in page
-    assert "立即發布到 Meta" in app
+    assert 'name="meta-mode"' not in dashboard
 
 
 def test_substack_ui_defaults_to_the_remote_proven_fast_lane() -> None:
+    """一站式投稿預設勾「文章・草稿」；直發要明確勾選，而且說清楚會寄信給訂閱者。"""
     page = (ROOT / "substack-submit" / "index.html").read_text(encoding="utf-8")
     dashboard = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
     core = (ROOT / "dashboard" / "ops-core.mjs").read_text(encoding="utf-8")
 
     assert '../dashboard/?view=submit' in page
-    assert 'name="target" value="substack" checked' in dashboard
-    assert 'name="substack-mode" value="draft_priority" checked' in dashboard
-    assert 'name="substack-mode" value="publish_now"' in dashboard
-    assert 'target === "substack" ? substackMode : metaMode' in core
-    assert "預設建立草稿" in dashboard
-    assert "完成寫稿、封面與品質閘門後公開發布" in dashboard
+    assert 'name="destination" value="draft" checked' in dashboard
+    assert 'name="destination" value="publish"' in dashboard
+    assert '"draft_priority"' in core and '"publish_now"' in core
+    assert "存成 Substack 草稿" in dashboard
+    assert "通過品質閘門後直接公開" in dashboard
 
 
 def test_substack_publish_now_is_capability_gated_and_requires_public_evidence() -> None:

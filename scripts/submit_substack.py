@@ -65,6 +65,10 @@ def _submission_url(conn, url: str | None, news_id: str) -> str | None:
     return f"{url}{separator}news-radar-substack={news_id}"
 
 
+DESTINATIONS = ("article", "fb", "note")   # 2026-12-14 一站式投稿
+_DEST_TAGS: list[str] = []                 # main() 依 --destinations 設定；空的＝舊行為（只寫文章）
+
+
 def _save_substack_item(news_id: str, *, url: str | None, title: str,
                         body: str, source_type: str, extra_tags: list[str],
                         immediate: bool = False,
@@ -102,6 +106,7 @@ def _save_substack_item(news_id: str, *, url: str | None, title: str,
         ),
         *(["immediate"] if immediate else []),
         *(["publish_now"] if publish_now else []),
+        *_DEST_TAGS,
     ]
     if dbmod.news_exists(conn, news_id):
         row = conn.execute(
@@ -304,7 +309,16 @@ def main():
                    help="Social Ops control-plane ID; stored as metadata for truthful draft reporting")
     p.add_argument("--variant", action="store_true",
                    help="重產新版本：當成獨立的新稿，不併入同一素材的舊投稿（需要 --submission-id）")
+    p.add_argument("--destinations", default="",
+                   help="一站式投稿：article,fb,note（逗號分隔；空的＝只寫文章）")
     args = p.parse_args()
+    dests = [d.strip() for d in (args.destinations or "").split(",") if d.strip()]
+    unknown = [d for d in dests if d not in DESTINATIONS]
+    if unknown:
+        print(json.dumps({"status": "error", "error": f"unknown destinations: {unknown}"}, ensure_ascii=False))
+        return 1
+    global _DEST_TAGS
+    _DEST_TAGS = [f"dest:{d}" for d in dict.fromkeys(dests)]
 
     if args.url:
         result = process_url(args.url, args.note, immediate=args.immediate,
