@@ -993,6 +993,60 @@ def post_with_draft(out_dir: Path, draft, *, force: bool = False, submission_id:
     return record("posted", fb_id=res.get("id"), route="compose-sync", ai_tells=tells)
 
 
+def post_for_existing(out_dir: Path, submission_ids: list[str]) -> tuple[str, str]:
+    """文章已經寫好，主編晚一點再投同一份素材、補勾 FB（2026-12-17 主編選「補做」）。回（狀態, FB 網址）。
+
+    不重寫文章、不碰 Substack，同一篇也不會發兩次：
+    - 已經發過 → 回 posted 和網址；
+    - 已經排進時段 → 把這幾筆投稿加進回報名單，到點貼出時一起回報；
+    - 當初沒發（沒勾 FB）→ 有備好的 FB 版就用，沒有就用寫好的文章寫一版，照一般檢查排進時段。
+    """
+    from types import SimpleNamespace
+
+    out_dir = Path(out_dir).resolve()
+    ids = [s for s in submission_ids if s]
+    rel = str(out_dir.relative_to(DRAFTS_DIR))
+    ledger = _load_ledger()
+    entry = ledger.get(rel) or {}
+    if entry.get("status") == "posted":
+        return "posted", (f"https://www.facebook.com/{entry['fb_id']}" if entry.get("fb_id") else "")
+    if entry.get("status") == "queued":
+        old = entry.get("submission_ids") or ([entry["submission_id"]] if entry.get("submission_id") else [])
+        ledger[rel] = {**entry, "submission_ids": list(dict.fromkeys([*old, *ids])), "requested": True}
+        _save_ledger(ledger)
+        print(f"[FBFollow] 🗓️ 補勾 FB：這篇已經排在 FB 時段，到點貼出時一起回報（{rel}）")
+        return "queued", ""
+    meta = json.loads((out_dir / "metadata.json").read_text(encoding="utf-8"))
+    column, headline = split_column(meta.get("title", ""))
+    if not column:
+        return "skipped", ""
+    saved = out_dir / "fb_piece.json"
+    if saved.exists():
+        p = json.loads(saved.read_text(encoding="utf-8"))
+        piece = SimpleNamespace(fb_hook=p.get("hook", ""), fb_point=p.get("point", ""),
+                                fb_figure=p.get("figure", ""), fb_post=p.get("post", ""))
+    else:
+        cand = Candidate(folder=out_dir, meta=meta, created_at=datetime.now(), column=column,
+                         headline=headline, key=_dedupe_key(meta, headline),
+                         draft_id=str(meta.get("substack_draft_id") or "") or None)
+        article = (out_dir / "Article_Full.md").read_text(encoding="utf-8")
+        written, writer = _write(WRITER_PROMPT.format(
+            page=PAGE_NAME,
+            rules=FB_RULES.format(column=column, column_desc=COLUMN_DESC[column]),
+            title=headline, subtitle=meta.get("subtitle", ""),
+            article=article[:12000], feedback="",
+            source_block=source_info(cand).prompt_block(cand),
+        ))
+        print(f"[FBFollow] ✍️ 補勾 FB：用寫好的文章寫了一版（{writer}）")
+        piece = SimpleNamespace(fb_hook=written.hook, fb_point=written.point,
+                                fb_figure=written.figure, fb_post=written.post)
+    status = post_with_draft(out_dir, piece, force=True, submission_ids=ids)
+    if status == "posted":
+        fb_id = (_load_ledger().get(rel) or {}).get("fb_id")
+        return status, (f"https://www.facebook.com/{fb_id}" if fb_id else "")
+    return status, ""
+
+
 # ---------------------------------------------------------------------------
 # FB 自己的時段（2026-10-16 信哥：FB 可以有自己的排程時間）
 # ---------------------------------------------------------------------------
@@ -1049,7 +1103,11 @@ def post_scheduled(slot: str, today=None) -> str:
             ledger[rel] = {**e, "status": "expired", "at": datetime.now().isoformat(timespec="seconds")}
     _save_ledger(ledger)
 
-    pool = _queued_for(today, ledger) or _queued_for(yesterday, ledger)
+    # 主編在投稿頁親自勾的 FB 錯過當天時段（2026-12-17 那篇 20:48 才排進來），隔天要照樣排最前面；
+    # 以前隔天只要有別篇在排隊就輪不到它，再過一天就作廢。排程稿照舊：當天沒有才輪到前一天的。
+    todays = _queued_for(today, ledger)
+    carried = [r for r in _queued_for(yesterday, ledger) if ledger[r].get("requested")]
+    pool = (carried + todays) if todays else _queued_for(yesterday, ledger)
     if not pool:
         print("[FBFollow] 這個時段沒有排隊中的 FB 貼文")
         return "none"

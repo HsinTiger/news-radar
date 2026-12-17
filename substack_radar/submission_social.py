@@ -196,13 +196,16 @@ def post_approved(*, poster=None, call=_call) -> int:
     return posted
 
 
-def report_fb(submission_id: str, status: str, *, url: str = "", detail: str = "", call=_call) -> None:
+def report_fb(submission_id: str, status: str, *, url: str = "", detail: str = "", call=_call) -> bool:
+    """回報 FB 結果到投稿紀錄。回 True＝回報成功（補勾 FB 靠這個決定要不要下一輪再試）。"""
     if not submission_id:
-        return
+        return False
     try:
         call("POST", f"/api/submissions/{submission_id}/fb-result", {"status": status, "url": url, "detail": detail[:400]})
+        return True
     except Exception as exc:                          # noqa: BLE001
         print(f"[SubmissionFB] ⚠️ 回報 Worker 失敗：{exc}")
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:

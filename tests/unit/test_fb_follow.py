@@ -498,3 +498,55 @@ def test_fb_queued_before_the_fix_still_reports_its_single_submission(monkeypatc
     fb_follow._report_requested({"submission_id": "old-1", "requested": True}, "posted")
     fb_follow._report_requested({"status": "queued"}, "posted")          # 不是投稿勾的：不回報
     assert reported == [("old-1", "posted")]
+
+
+def test_requested_fb_that_missed_its_slot_is_not_pushed_out_the_next_day(tmp_path, monkeypatch):
+    """12-17 那篇 20:48 才排進來、錯過 20:30：隔天就算有別篇在排隊，也要先發主編親自勾的，
+    以前隔天只看當天的佇列，它輪不到、再過一天就作廢。排程稿照樣在下一個時段發。"""
+    from datetime import date
+    from types import SimpleNamespace
+    posted = _slot_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(fb_follow, "remote_status", lambda c: ("draft", None))
+    asked = _mk(tmp_path, "2026-12-17", "asked", datetime.now(), title="算力｜Hsin選觀點",
+                substack_draft_id="5", source={"id": "src-asked"})
+    for card in ("fb_card1.png", "fb_card2.png"):
+        (asked / card).write_bytes(b"png")
+    monkeypatch.setattr(fb_follow, "card_issues", lambda *a, **k: [])
+    monkeypatch.setattr(fb_follow, "deterministic_issues", lambda *a, **k: [])
+    piece = SimpleNamespace(fb_hook="鉤子／兩行", fb_point="重點／兩行", fb_figure="", fb_post="asked 內文")
+    assert fb_follow.post_with_draft(asked, piece, force=True, submission_ids=["s1"]) == "queued"
+    assert _queue(tmp_path, monkeypatch, "2026-12-18", "sched", "排程稿｜吹牛免稅", "6") == "queued"
+    assert fb_follow.post_scheduled("noon", today=date(2026, 12, 18)) == "posted"
+    assert "asked 內文" in posted[0]
+    assert fb_follow.post_scheduled("evening", today=date(2026, 12, 18)) == "posted"
+    assert "sched 內文" in posted[1]
+
+
+def test_late_fb_request_on_an_already_written_article(tmp_path, monkeypatch):
+    """補勾 FB（2026-12-17 主編選「補做」）：當初沒發→用寫好的文章寫一版排進時段；已經排隊→
+    只把投稿加進回報名單、不重寫；已經發過→回網址、不重發。"""
+    from substack_radar.fb_follow import Piece
+    _slot_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(fb_follow, "card_issues", lambda *a, **k: [])
+    monkeypatch.setattr(fb_follow, "deterministic_issues", lambda *a, **k: [])
+    folder = _mk(tmp_path, "2026-12-16", "late", datetime.now(), title="破解人體｜Hsin選觀點",
+                 substack_draft_id="8", source={"id": "src-late"})
+    (folder / "Article_Full.md").write_text("寫好的文章全文", encoding="utf-8")
+    prompts = []
+    monkeypatch.setattr(fb_follow, "_write", lambda prompt: prompts.append(prompt) or (
+        Piece(hook="鉤子／兩行", point="重點／兩行", figure="", post="補寫的 FB 內文"), "agy"))
+    ledger = lambda: json.loads((tmp_path / ".fb_posted.json").read_text())["2026-12-16/late"]
+
+    assert fb_follow.post_for_existing(folder, ["late-1"]) == ("queued", "")
+    assert len(prompts) == 1 and "寫好的文章全文" in prompts[0]
+    assert ledger()["submission_ids"] == ["late-1"] and ledger()["requested"]
+
+    assert fb_follow.post_for_existing(folder, ["late-2"]) == ("queued", "")
+    assert len(prompts) == 1                                    # 已經排隊：不重寫
+    assert ledger()["submission_ids"] == ["late-1", "late-2"]
+
+    data = json.loads((tmp_path / ".fb_posted.json").read_text())
+    data["2026-12-16/late"].update(status="posted", fb_id="123_456")
+    (tmp_path / ".fb_posted.json").write_text(json.dumps(data))
+    assert fb_follow.post_for_existing(folder, ["late-3"]) == ("posted", "https://www.facebook.com/123_456")
+    assert len(prompts) == 1                                    # 已經發過：不重發

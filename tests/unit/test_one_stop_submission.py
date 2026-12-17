@@ -335,3 +335,102 @@ def test_backup_refuses_to_push_a_non_private_repo(media_repo, monkeypatch):
         return Done(0)
     assert media_reader.backup(run=run) is False
     assert not any("push" in c for c in calls)
+
+
+# ---------- 補勾 FB／Note（2026-12-17 主編選「補做」）----------
+
+@pytest.fixture
+def late_env(monkeypatch, tmp_path):
+    db = tmp_path / "news_radar.db"
+    monkeypatch.setattr(submit_substack.dbmod, "DB_PATH", db)
+    submit_substack.dbmod.init_db()
+    monkeypatch.setattr(drain_substack, "DB", db)
+    monkeypatch.setattr(drain_substack, "FOLLOWUPS_FILE", tmp_path / "followups.json")
+    monkeypatch.setattr(drain_substack, "CLAIM_DIR", tmp_path / "claims")
+
+    def submit(sid, dests):
+        monkeypatch.setattr(submit_substack, "_DEST_TAGS", [f"dest:{d}" for d in dests])
+        return submit_substack.process_text("同一份素材晚一點再投的測試，" * 10, "", immediate=True, submission_id=sid)
+
+    def tags():
+        conn = submit_substack.dbmod.get_conn()
+        try:
+            rid, raw = conn.execute("SELECT id, tags FROM news_items").fetchone()
+        finally:
+            conn.close()
+        return rid, drain_substack._candidate_tags(raw)
+    return submit, tags
+
+
+def _handled():
+    done = []
+    return done, (lambda rid, sid, sub: done.append((sid, rid)) or True)
+
+
+def _no_call(*_a, **_k):
+    raise AssertionError("沒有待補的，不該去讀投稿紀錄（D1 讀取額度是全帳號共用）")
+
+
+def test_late_resubmission_gets_its_fb_and_note_from_the_written_article(late_env):
+    """文章寫好之後，同一份素材再投、補勾 FB＋Note：以前 drain 直接略過，投稿頁一直「等文章寫好」。
+    現在用寫好的文章補做，而且只做一次。"""
+    submit, tags = late_env
+    submit("sub-first-01", ["article", "note"])
+    rid, first_tags = tags()
+    drain_substack._settle_composed(drain_substack.compose_plan(first_tags))   # 第一次寫稿完成
+    done = {rid}
+    assert submit("sub-late-001", ["article", "fb", "note"])["status"] == "already_exists"
+    fb_done, fb = _handled()
+    note_done, note = _handled()
+    listed = {"submissions": [{"id": "sub-first-01", "fb_post": None, "note_post": {"state": "proposed"}},
+                              {"id": "sub-late-001", "fb_post": None, "note_post": None}]}
+    assert drain_substack.serve_late_requests(done, call=lambda *a: listed, fb=fb, note=note) == 2
+    assert fb_done == [("sub-late-001", rid)] and note_done == [("sub-late-001", rid)]
+    # 下一輪：都做過了，不再讀投稿紀錄、不重做
+    assert drain_substack.serve_late_requests(done, call=_no_call, fb=fb, note=note) == 0
+    assert len(fb_done) == 1 and len(note_done) == 1
+
+
+def test_two_note_requests_in_one_compose_do_not_get_a_second_note(late_env):
+    """同一次寫稿裡兩筆都勾 Note：照規則只給最新一筆，舊的那筆不能事後被「補」一則。"""
+    submit, tags = late_env
+    submit("sub-older-01", ["article", "note"])
+    submit("sub-newer-01", ["article", "note"])
+    rid, all_tags = tags()
+    drain_substack._settle_composed(drain_substack.compose_plan(all_tags))
+    fb_done, fb = _handled()
+    note_done, note = _handled()
+    assert drain_substack.serve_late_requests({rid}, call=_no_call, fb=fb, note=note) == 0
+    assert note_done == [] and fb_done == []
+
+
+def test_fb_already_reported_by_compose_is_not_redone(late_env):
+    """正常寫稿時 FB 已經回報（排進時段）：投稿紀錄有結果就結案，不補第二次。"""
+    submit, tags = late_env
+    submit("sub-only-001", ["article", "fb"])
+    rid, t = tags()
+    drain_substack._settle_composed(drain_substack.compose_plan(t))
+    fb_done, fb = _handled()
+    listed = {"submissions": [{"id": "sub-only-001", "fb_post": {"state": "queued"}, "note_post": None}]}
+    assert drain_substack.serve_late_requests({rid}, call=lambda *a: listed, fb=fb) == 0
+    assert fb_done == []
+    assert drain_substack.serve_late_requests({rid}, call=_no_call, fb=fb) == 0   # 已結案，不再讀
+
+
+def test_items_still_being_written_are_left_to_compose(late_env):
+    """還沒寫完（不在 done）的素材不補做：那是 compose 的事，補做只管已經寫好的。"""
+    submit, _tags = late_env
+    submit("sub-fresh-01", ["article", "fb", "note"])
+    assert drain_substack.serve_late_requests(set(), call=_no_call) == 0
+
+
+def test_dry_run_only_lists_what_it_would_do(late_env, capsys):
+    submit, tags = late_env
+    submit("sub-first-01", ["article"])
+    rid, t = tags()
+    drain_substack._settle_composed(drain_substack.compose_plan(t))
+    submit("sub-late-001", ["article", "fb"])
+    fb_done, fb = _handled()
+    listed = {"submissions": [{"id": "sub-late-001", "fb_post": None, "note_post": None}]}
+    assert drain_substack.serve_late_requests({rid}, dry_run=True, call=lambda *a: listed, fb=fb) == 0
+    assert fb_done == [] and "補做 fb" in capsys.readouterr().out

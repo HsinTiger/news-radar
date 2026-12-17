@@ -47,6 +47,10 @@ NO_MATERIAL = 10   # compose：投稿素材沒抓到內容，已通知主編，�
 # 同一篇「寫完了但推不上去」的次數上限。每次重試都要重新叫 AI 寫整篇；2026-10-07～09
 # 沒有上限，同三篇被重寫了 300 多次、把所有 AI 額度燒光。超過就擱置，等人處理。
 ATTEMPTS_FILE = REPO / "data" / "substack_drafts" / ".substack_attempts.json"
+# 補勾 FB／Note（2026-12-17）：每筆投稿的每個目的地處理到哪了（本機帳本，避免重做）
+FOLLOWUPS_FILE = REPO / "data" / "substack_drafts" / ".submission_followups.json"
+DRAFTS_DIR = REPO / "data" / "substack_drafts"
+FOLLOWUP_MAX_TRIES = 3
 MAX_PUSH_ATTEMPTS = 3
 
 
@@ -301,7 +305,158 @@ def compose_plan(tags) -> dict:
         # compose 沒拿到這個參數時，FB 結果只回給 --submission-id 那一筆
         flags += ["--fb-submission-ids", ",".join(fb_ids)]
     return {"article": article, "note_only": dests == {"note"}, "flags": flags,
-            "submission_id": submission_id, "fb_ids": fb_ids}
+            "submission_id": submission_id, "fb_ids": fb_ids, "subs": subs}
+
+
+# ---------------------------------------------------------------------------
+# 補勾 FB／Note（2026-12-17 主編選「補做」）
+# 素材寫成草稿後，同一份素材晚一點再投只會併進同一筆、drain 不會再寫：以前補勾的 FB／Note
+# 就安靜地沒做，投稿頁一直顯示「等文章寫好」。這裡用寫好的文章補做——不重寫文章、不碰 Substack；
+# Note 一樣只送審，主編按貼才貼。
+# - 這次寫稿涵蓋到的投稿，Note 照 compose_plan 只給最新一筆，其他筆就此結案（不補，免得兩則一樣的 Note）。
+# - 之後才併進來的投稿，以投稿紀錄（Worker）為準：勾了、紀錄上卻還沒有結果的才補做。
+# ---------------------------------------------------------------------------
+
+def _load_followups() -> dict:
+    try:
+        return json.loads(FOLLOWUPS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_followups(state: dict) -> None:
+    FOLLOWUPS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    merged = {**_load_followups(), **state}     # 另一條排程這段時間記的也要留著
+    FOLLOWUPS_FILE.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _settle_composed(plan: dict, *, also_fb: bool = False) -> None:
+    """這次寫稿已經處理的投稿：Note 結案（只給最新一筆是刻意的）。FB 平常不在這裡結案，交給投稿紀錄判斷；
+    素材沒內容（沒寫成文章）時 FB 也沒得補，一起結案。"""
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    dests = ("note", "fb") if also_fb else ("note",)
+    state = {f"{sid}:{dest}": {"status": "settled", "by": "compose", "at": now}
+             for sid in plan.get("subs") or [] for dest in dests}
+    if state:
+        _save_followups(state)
+
+
+def _late_pairs(done: set) -> list[tuple[str, str, str]]:
+    """已經寫完的素材裡，逐筆勾了 FB／Note、還沒結案的 (素材 id, 投稿編號, 目的地)。"""
+    if not DB.exists():
+        return []
+    conn = sqlite3.connect(str(DB))
+    try:
+        rows = conn.execute(
+            "SELECT id, COALESCE(tags,'') FROM news_items "
+            "WHERE feed_name='user_substack' AND tags LIKE '%control_dest:%'"
+        ).fetchall()
+    finally:
+        conn.close()
+    state = _load_followups()
+    pairs = []
+    for rid, raw in rows:
+        if rid not in done:
+            continue
+        for tag in _candidate_tags(raw):
+            if not tag.startswith("control_dest:"):
+                continue
+            sid, _, dest = tag[len("control_dest:"):].rpartition(":")
+            if dest in ("fb", "note") and (state.get(f"{sid}:{dest}") or {}).get("status", "retry") == "retry":
+                pairs.append((rid, sid, dest))
+    return pairs
+
+
+def _draft_folder(rid: str) -> Path | None:
+    """這份素材寫好的文章資料夾（metadata.json 的 source.id）；有好幾版取最新的。"""
+    found = None
+    for meta_path in sorted(DRAFTS_DIR.glob("20*/*/metadata.json")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if (meta.get("source") or {}).get("id") == rid:
+            found = meta_path.parent
+    return found
+
+
+def _late_fb(rid: str, sid: str, _sub: dict) -> bool:
+    """補發 FB。回 True＝結果已回報到投稿紀錄。"""
+    from substack_radar.submission_social import report_fb
+    folder = _draft_folder(rid)
+    if folder is None:
+        return report_fb(sid, "failed", detail="找不到這份素材寫好的文章，FB 沒補發")
+    from substack_radar.fb_follow import post_for_existing
+    try:
+        status, url = post_for_existing(folder, [sid])
+    except Exception as exc:                                   # noqa: BLE001
+        print(f"[drain] ⚠️ 補發 FB 失敗（{rid[:12]}）：{exc}")
+        return False
+    mapped = {"posted": "posted", "queued": "queued", "skipped": "skipped", "preview": "skipped"}.get(status, "failed")
+    return report_fb(sid, mapped, url=url, detail="同一份素材已經寫過，用寫好的文章補發" +
+                     ("" if mapped in ("posted", "queued") else f"（{status}）"))
+
+
+def _late_note(rid: str, sid: str, sub: dict) -> bool:
+    """補寫 Note 送審（主編按貼才貼）。回 True＝已送審或已回報寫不出來的原因。"""
+    from substack_radar import hsin_brief
+    from substack_radar.submission_social import REPORT_FAILED, propose_note
+    conn = sqlite3.connect(str(DB))
+    try:
+        row = conn.execute("SELECT COALESCE(clean_markdown,'') FROM news_items WHERE id=?", (rid,)).fetchone()
+    finally:
+        conn.close()
+    brief, material = hsin_brief.extract(row[0] if row else "")
+    view = hsin_brief.split_note(sub.get("note") or "")[1] or brief.get("view") or ""
+    folder = _draft_folder(rid)
+    article = (folder / "Article_Full.md").read_text(encoding="utf-8") \
+        if folder and (folder / "Article_Full.md").exists() else ""
+    return propose_note(sid, material, view, article) != REPORT_FAILED
+
+
+def serve_late_requests(done: set, *, dry_run: bool = False, call=None, fb=None, note=None) -> int:
+    """補做已經寫好的素材上，後來才勾的 FB／Note。回補做了幾項。"""
+    pairs = _late_pairs(done)
+    if not pairs:
+        return 0
+    if call is None:
+        from substack_radar.submission_social import _call as call
+    try:
+        listed = call("GET", "/api/submissions?limit=50").get("submissions") or []
+    except Exception as exc:                                   # noqa: BLE001
+        print(f"[drain] ⚠️ 補勾檢查連不上投稿紀錄，下一輪再試：{exc}")
+        return 0
+    subs = {row.get("id"): row for row in listed}
+    handlers = {"fb": fb or _late_fb, "note": note or _late_note}
+    state, changed, served = _load_followups(), {}, 0
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    for rid, sid, dest in pairs:
+        key = f"{sid}:{dest}"
+        sub = subs.get(sid)
+        if sub is None:
+            changed[key] = {"status": "gave_up", "reason": "投稿紀錄裡找不到（可能太舊）", "at": now}
+            continue
+        if sub.get("fb_post" if dest == "fb" else "note_post"):
+            changed[key] = {"status": "settled", "by": "worker", "at": now}
+            continue
+        if dry_run:
+            print(f"  · 補做 {dest} → 投稿 {sid[:8]}（素材 {rid[:12]}）")
+            continue
+        if not _claim(rid):
+            continue                                           # 另一條排程正在處理這份素材，下一輪再看
+        try:
+            print(f"[drain] ↻ 補做 {dest}：投稿 {sid[:8]}（素材 {rid[:12]} 已經寫過）")
+            ok = handlers[dest](rid, sid, sub)
+        finally:
+            _release(rid)
+        tries = (state.get(key) or {}).get("tries", 0) + 1
+        changed[key] = {"status": "served" if ok else ("gave_up" if tries >= FOLLOWUP_MAX_TRIES else "retry"),
+                        "tries": tries, "at": now}
+        served += bool(ok)
+        _save_followups({key: changed[key]})                   # 每做完一項就記，當掉也不會重做
+    if changed and not dry_run:
+        _save_followups(changed)                               # 只寫這一輪動到的，不蓋掉別條排程記的
+    return served
 
 
 def main():
@@ -343,6 +498,8 @@ def main():
         _save_done(done)
         print(f"[drain] marked done: {args.mark}")
         return 0
+
+    serve_late_requests(done, dry_run=args.dry_run)
 
     try:
         receipt_ids, reconciled = reconcile_remote_receipts(
@@ -453,6 +610,7 @@ def main():
         ):
             done.add(rid)
             _save_done(done)          # persist after each success (crash-safe)
+            _settle_composed(plan)
             if attempts.pop(rid, None) is not None:
                 _save_attempts(attempts)
             if r.returncode == 0:
@@ -466,6 +624,7 @@ def main():
         elif r.returncode == NO_MATERIAL:
             done.add(rid)
             _save_done(done)
+            _settle_composed(plan, also_fb=True)
             print(f"[drain] 🛑 {rid[:12]} 素材沒抓到內容，已通知主編；不重試")
         else:
             print(f"[drain] ⚠️ compose failed for {rid[:12]} (rc={r.returncode}); will retry next run")
