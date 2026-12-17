@@ -107,6 +107,9 @@ def _save_substack_item(news_id: str, *, url: str | None, title: str,
         *(["immediate"] if immediate else []),
         *(["publish_now"] if publish_now else []),
         *_DEST_TAGS,
+        # 2026-12-17：同一份素材投好幾次會併成同一篇，dest: 只剩聯集；逐筆記下這次投稿勾了什麼，
+        # FB／Note 的結果才回得到勾的那一筆（drain_substack.compose_plan）。
+        *([f"control_dest:{submission_id}:{tag[5:]}" for tag in _DEST_TAGS] if submission_id else []),
     ]
     if dbmod.news_exists(conn, news_id):
         row = conn.execute(

@@ -73,6 +73,61 @@ def test_compose_plan_follows_destination_tags():
     assert note_only["note_only"] and note_only["submission_id"] == "abc12345"
 
 
+def _flag(plan, name):
+    flags = plan["flags"]
+    return flags[flags.index(name) + 1] if name in flags else None
+
+
+def test_same_material_twice_reports_fb_to_the_submission_that_asked(monkeypatch, tmp_path):
+    """2026-12-16 實際發生：同一支 YouTube 兩秒內投兩次，先只勾草稿、再勾草稿＋FB，併成同一篇。
+    以前 FB 結果回給編號排前面的那筆（只勾草稿），勾了 FB 的那筆一直顯示「FB 等文章寫好」。
+    走真的入庫（第二次併進同一筆）→ Mac 端排程，FB 要回給第二筆。"""
+    monkeypatch.setattr(submit_substack.dbmod, "DB_PATH", tmp_path / "news_radar.db")
+    submit_substack.dbmod.init_db()
+    text = "同一份素材投了兩次的測試，" * 10
+    # 編號刻意讓「只勾草稿」那筆排序在前（12-16 就是這樣錯的）
+    monkeypatch.setattr(submit_substack, "_DEST_TAGS", ["dest:article"])
+    assert submit_substack.process_text(text, "", immediate=True, submission_id="aaa-draft-only")["status"] == "created"
+    monkeypatch.setattr(submit_substack, "_DEST_TAGS", ["dest:article", "dest:fb"])
+    assert submit_substack.process_text(text, "", immediate=True, submission_id="zzz-with-fb")["status"] == "already_exists"
+    conn = submit_substack.dbmod.get_conn()
+    try:
+        raw = conn.execute("SELECT tags FROM news_items").fetchone()[0]
+    finally:
+        conn.close()
+    plan = drain_substack.compose_plan(drain_substack._candidate_tags(raw))
+    assert plan["article"] and "--fb" in plan["flags"] and "--publish-now" not in plan["flags"]
+    assert plan["fb_ids"] == ["zzz-with-fb"]
+    assert _flag(plan, "--submission-id") == "zzz-with-fb"
+    assert _flag(plan, "--fb-submission-ids") is None          # 只有一筆要 FB，就是 --submission-id 那筆
+
+
+def test_note_goes_only_to_the_latest_submission_that_asked():
+    """兩筆都勾 Note 併成一篇：只交給最新那筆，不然會出現兩則一樣的 Note 等你按貼。"""
+    tags = ["control_submission:b-old", "control_dest:b-old:note", "dest:note",
+            "control_submission:a-new", "control_dest:a-new:note"]
+    plan = drain_substack.compose_plan(tags)
+    assert plan["note_only"] and plan["submission_id"] == "a-new"
+
+
+def test_fb_from_one_submission_note_from_another():
+    """先投草稿＋FB，再投草稿＋Note：FB 結果回第一筆，Note 交給第二筆。"""
+    tags = ["control_submission:first", "control_dest:first:article", "control_dest:first:fb",
+            "dest:article", "dest:fb",
+            "control_submission:second", "control_dest:second:article", "control_dest:second:note", "dest:note"]
+    plan = drain_substack.compose_plan(tags)
+    assert plan["fb_ids"] == ["first"]
+    assert _flag(plan, "--submission-id") == "second"
+    assert _flag(plan, "--fb-submission-ids") == "first"
+    assert "--want-note" in plan["flags"] and "--fb" in plan["flags"]
+
+
+def test_draft_only_submission_never_gets_fb_or_note_flags():
+    """只勾草稿：只建草稿，不寄信、不發 FB、不寫 Note。"""
+    plan = drain_substack.compose_plan(["control_submission:only", "control_dest:only:article", "dest:article"])
+    assert plan["flags"] == ["--require-substack-draft", "--submission-id", "only"]
+
+
 # ---------- Note：瑞瑞寫、程式把關、主編按貼才貼 ----------
 
 MATERIAL = "作者說存錢最難的不是收入，而是每個月都想先犒賞自己。他的做法是薪水一進來先轉走，剩下的才是能花的錢。"
@@ -201,6 +256,9 @@ def test_compose_accepts_one_stop_flags(monkeypatch):
                                       "--want-note", "--submission-id", "sub-12345678"])
     args = compose.parse_args()
     assert args.fb and args.want_note and args.submission_id == "sub-12345678" and args.no_draft
+    monkeypatch.setattr(sys, "argv", ["compose.py", "morning", "--news-id", "x", "--fb",
+                                      "--submission-id", "b", "--fb-submission-ids", "a,b"])
+    assert compose.parse_args().fb_submission_ids == "a,b"
 
 
 # ---------- 2026-12-14 主編：錄音、截圖直接交給 Gemini，原檔備份到私人 repo ----------

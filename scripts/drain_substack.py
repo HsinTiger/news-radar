@@ -170,14 +170,15 @@ def _release(rid: str) -> None:
         pass
 
 
-def _candidate_tags(raw: str | None) -> set[str]:
+def _candidate_tags(raw: str | None) -> list[str]:
+    """news_items.tags → 照入庫順序、去重的 list（compose_plan 要靠順序分出哪筆投稿最新）。"""
     try:
         values = json.loads(raw or "[]")
     except (json.JSONDecodeError, TypeError):
-        return set()
+        return []
     if not isinstance(values, list):
-        return set()
-    return {value for value in values if isinstance(value, str)}
+        return []
+    return list(dict.fromkeys(value for value in values if isinstance(value, str)))
 
 
 def _candidates(
@@ -257,13 +258,38 @@ def _enrich(rid, title, seeds):
     return None
 
 
-def compose_plan(tags: set[str]) -> dict:
-    """2026-12-14 一站式投稿：照 dest: 標籤決定寫什麼、發哪裡。沒有 dest: 標籤＝舊投稿，只寫文章。"""
-    dests = {t[5:] for t in tags if t.startswith("dest:")}
-    submission_id = next((t.split(":", 1)[1] for t in sorted(tags) if t.startswith("control_submission:")), "")
+def compose_plan(tags) -> dict:
+    """2026-12-14 一站式投稿：照 dest: 標籤決定寫什麼、發哪裡。沒有 dest: 標籤＝舊投稿，只寫文章。
+
+    同一份素材投好幾次會併成同一篇，目的地取聯集。2026-12-16 同一支 YouTube 兩秒內投了兩次
+    （先只勾草稿、再勾草稿＋FB）：以前結果一律回給編號排最前面的那筆，勾了 FB 的那筆就一直顯示
+    「FB 等文章寫好」。2026-12-17 起每筆投稿自己勾的目的地記在 control_dest:<投稿編號>:<目的地>：
+    FB 結果回給每一筆勾了 FB 的；Note 只交給最新一筆勾了 Note 的（交給兩筆會出現兩則一樣的 Note
+    等主編按貼）。tags 要照入庫順序給（list），才分得出哪筆最新。
+    """
+    ordered = list(dict.fromkeys(tags))
+    dests = {t[5:] for t in ordered if t.startswith("dest:")}
+    subs = [t.split(":", 1)[1] for t in ordered if t.startswith("control_submission:")]
+    asked: dict[str, set[str]] = {}
+    for t in ordered:
+        if t.startswith("control_dest:"):
+            sid, _, dest = t[len("control_dest:"):].rpartition(":")
+            asked.setdefault(sid, set()).add(dest)
+
+    def wanting(dest: str) -> list[str]:
+        if dest not in dests:
+            return []
+        if asked:
+            return [s for s in subs if dest in asked.get(s, ())]
+        # 12-17 以前入庫的沒有逐筆目的地，分不出是哪筆勾的：FB 全部回報（畫面只在勾了 FB 的那筆顯示），
+        # Note 交給最新一筆。
+        return subs
+
+    fb_ids, note_ids = wanting("fb"), wanting("note")
+    submission_id = (note_ids[-1:] or fb_ids[:1] or subs[-1:] or [""])[0]
     article = not dests or "article" in dests
     flags = ["--require-substack-draft"] if article else ["--no-draft"]
-    if article and "publish_now" in tags:
+    if article and "publish_now" in ordered:
         flags.append("--publish-now")
     if "fb" in dests:
         flags.append("--fb")
@@ -271,8 +297,11 @@ def compose_plan(tags: set[str]) -> dict:
         flags.append("--want-note")
     if submission_id and dests:
         flags += ["--submission-id", submission_id]
+    if fb_ids and fb_ids != [submission_id]:
+        # compose 沒拿到這個參數時，FB 結果只回給 --submission-id 那一筆
+        flags += ["--fb-submission-ids", ",".join(fb_ids)]
     return {"article": article, "note_only": dests == {"note"}, "flags": flags,
-            "submission_id": submission_id}
+            "submission_id": submission_id, "fb_ids": fb_ids}
 
 
 def main():

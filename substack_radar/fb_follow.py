@@ -890,12 +890,15 @@ def finalize(post: str, column: str, status: str, url: str | None,
 # 同步發文：Substack 寫手同一次輸出的 FB 版（2026-09-20 起的主路徑，零額外 agy）
 # ---------------------------------------------------------------------------
 
-def post_with_draft(out_dir: Path, draft, *, force: bool = False, submission_id: str = "") -> str:
+def post_with_draft(out_dir: Path, draft, *, force: bool = False, submission_id: str = "",
+                    submission_ids: list[str] | None = None) -> str:
     """compose 建好 Substack 草稿後呼叫。回傳結果代碼（posted/held/skipped/preview）。
 
     不再呼叫 agy：FB 版由 Substack 寫手在同一次輸出裡產出，這裡只跑確定性檢查——
     而且是對「稽核迴圈改完之後」的最終文章檢查，所以稽核刪掉的數字或假出處，
     FB 版若還留著會在這裡被擋下。"""
+    # 勾了 FB 的投稿編號（同一份素材投好幾次會有好幾筆，2026-12-17）；舊呼叫法只給單一 submission_id
+    ids = [s for s in (submission_ids if submission_ids is not None else [submission_id]) if s]
     out_dir = Path(out_dir).resolve()
     meta = json.loads((out_dir / "metadata.json").read_text(encoding="utf-8"))
     column, headline = split_column(meta.get("title", ""))
@@ -974,7 +977,7 @@ def post_with_draft(out_dir: Path, draft, *, force: bool = False, submission_id:
             "hook": piece.hook, "point": piece.point, "figure": piece.figure, "post": piece.post,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[FBFollow] 🗓️ FB 版已備好，排進今天的 FB 時段：{headline}")
-        extra = {"submission_id": submission_id, "requested": True} if (force and submission_id) else {}
+        extra = {"submission_ids": ids, "requested": True} if (force and ids) else {}
         return record("queued", ai_tells=tells, column=column, **extra)
     if os.getenv("FB_FOLLOW_LIVE") != "1":
         print("[FBFollow] （FB_FOLLOW_LIVE 未開，只產出不發）\n" + text)
@@ -1008,11 +1011,15 @@ def _queued_for(day, ledger: dict) -> list:
 
 
 def _report_requested(entry: dict, status: str, *, url: str = "", detail: str = "") -> None:
-    """主編在投稿頁勾的 FB，把結果回報給投稿紀錄（2026-12-14）。"""
-    if entry.get("submission_id"):
+    """主編在投稿頁勾的 FB，把結果回報給投稿紀錄（2026-12-14）。
+
+    2026-12-17：同一份素材投好幾次時，回給每一筆勾了 FB 的投稿（submission_ids）；
+    這天以前排進佇列的只有單一 submission_id，照樣回報。"""
+    ids = entry.get("submission_ids") or ([entry["submission_id"]] if entry.get("submission_id") else [])
+    for submission_id in ids:
         try:
             from substack_radar.submission_social import report_fb
-            report_fb(entry["submission_id"], status, url=url, detail=detail)
+            report_fb(submission_id, status, url=url, detail=detail)
         except Exception as exc:
             print(f"[FBFollow] ⚠️ 回報投稿紀錄失敗：{exc}")
 

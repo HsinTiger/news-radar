@@ -463,3 +463,38 @@ def test_old_queue_expires_instead_of_flooding(tmp_path, monkeypatch):
     assert fb_follow.post_scheduled("noon", today=date(2026, 10, 16)) == "none"
     assert posted == []
     assert json.loads((tmp_path / ".fb_posted.json").read_text())["2026-10-13/old"]["status"] == "expired"
+
+
+def test_requested_fb_reports_to_every_submission_that_asked(tmp_path, monkeypatch):
+    """2026-12-16 同一支 YouTube 兩秒內投兩次（先只勾草稿、再勾草稿＋FB）併成一篇：以前 FB 結果
+    回給編號排前面、沒勾 FB 的那筆，勾了 FB 的那筆一直顯示「FB 等文章寫好」。排進時段的 FB
+    到點貼出時，要回給每一筆勾了 FB 的投稿。"""
+    from datetime import date
+    from types import SimpleNamespace
+    from substack_radar import submission_social
+    _slot_env(tmp_path, monkeypatch)
+    reported = []
+    monkeypatch.setattr(submission_social, "report_fb",
+                        lambda sid, status, **k: reported.append((sid, status)))
+    folder = _mk(tmp_path, "2026-12-16", "dup", datetime.now(), title="泽泽那支影片｜Hsin選觀點",
+                 substack_draft_id="7", source={"id": "src-dup"})
+    for card in ("fb_card1.png", "fb_card2.png"):
+        (folder / card).write_bytes(b"png")
+    monkeypatch.setattr(fb_follow, "card_issues", lambda *a, **k: [])
+    monkeypatch.setattr(fb_follow, "deterministic_issues", lambda *a, **k: [])
+    piece = SimpleNamespace(fb_hook="鉤子／兩行", fb_point="重點／兩行", fb_figure="", fb_post="內文" * 50)
+    assert fb_follow.post_with_draft(folder, piece, force=True, submission_ids=["ef7f", "c9d0"]) == "queued"
+    monkeypatch.setattr(fb_follow, "remote_status", lambda c: ("draft", None))
+    assert fb_follow.post_scheduled("evening", today=date(2026, 12, 16)) == "posted"
+    assert reported == [("ef7f", "posted"), ("c9d0", "posted")]
+
+
+def test_fb_queued_before_the_fix_still_reports_its_single_submission(monkeypatch):
+    """12-17 以前排進佇列的只記單一 submission_id：照樣回報，不能因為改格式就斷掉。"""
+    from substack_radar import submission_social
+    reported = []
+    monkeypatch.setattr(submission_social, "report_fb",
+                        lambda sid, status, **k: reported.append((sid, status)))
+    fb_follow._report_requested({"submission_id": "old-1", "requested": True}, "posted")
+    fb_follow._report_requested({"status": "queued"}, "posted")          # 不是投稿勾的：不回報
+    assert reported == [("old-1", "posted")]

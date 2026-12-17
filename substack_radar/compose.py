@@ -3316,15 +3316,18 @@ async def _run_inner(args: argparse.Namespace) -> int:
         and not getattr(args, "fresh_draft", False)   # 重寫不重發 FB
     if new_draft or (want_fb and args.no_draft):
         fb_status = "failed"
+        # 同一份素材投好幾次會併成一篇：FB 結果回給每一筆勾了 FB 的投稿（2026-12-17）
+        fb_ids = [s for s in (getattr(args, "fb_submission_ids", "") or submission_id).split(",") if s]
         try:
             from substack_radar.fb_follow import post_with_draft
-            fb_status = post_with_draft(local_dir, draft, force=want_fb, submission_id=submission_id)
+            fb_status = post_with_draft(local_dir, draft, force=want_fb, submission_ids=fb_ids)
         except Exception as exc:
             print(f"[FBFollow] ⚠️ FB 同步發文失敗（Substack 不受影響）：{exc}")
-        if want_fb and submission_id:
+        if want_fb:
             from substack_radar.submission_social import report_fb
-            report_fb(submission_id, {"posted": "posted", "queued": "queued", "skipped": "skipped",
-                                      "preview": "skipped"}.get(fb_status, "failed"), detail=str(fb_status))
+            for fb_id in fb_ids:
+                report_fb(fb_id, {"posted": "posted", "queued": "queued", "skipped": "skipped",
+                                  "preview": "skipped"}.get(fb_status, "failed"), detail=str(fb_status))
     if getattr(args, "want_note", False) and submission_id:
         try:
             from substack_radar.submission_social import propose_note
@@ -3518,6 +3521,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--want-note", action="store_true",
                    help="投稿勾了 Note：寫完請瑞瑞寫一則 Note，送主編在投稿頁按「貼」才貼")
     p.add_argument("--submission-id", default="", help="控制台投稿編號（回報 Note／FB 狀態用）")
+    p.add_argument("--fb-submission-ids", default="",
+                   help="勾了 FB 的投稿編號，逗號分隔（同一份素材投好幾次時用；空的＝只回給 --submission-id）")
     p.add_argument(
         "--no-youtube",
         action="store_true",
