@@ -4,7 +4,9 @@
 1. 標題：模型依定稿正文寫 5 個候選，自評一個最好的；程式再擋掉超過 15 字、有冒號、
    切斷英文單字的候選。全部不過就保留寫手原本的標題。
 2. 30 秒看重點：三條，給只滑手機的讀者也有收穫；每條裡的數字必須在正文出現過，
-   沒對上的那條丟掉，剩不到兩條就不放。
+   沒對上的那條丟掉，剩不到兩條就不放。（2026-12-10 起預設不放，見 compose.with_key_points）
+3. 抓大放小（2026-12-19）：一節一行的「這篇怎麼想的」路線圖，和沒粗體那幾節各挑一句原文；
+   把關和插入在 reading_layer。
 
 模型掛了一律保留原樣，不能因為包裝環節失敗就掉稿。
 """
@@ -85,7 +87,17 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 - 可以用「卻」「其實」「不是……而是……」做反差；不用寫「我原本以為……才發現……」的心路。
 - 最多一個數字，而且要是文章裡有的；不重複標題的話；不放節目名、來賓名；不要冒號和「｜」。
 
-只輸出 JSON：{{"titles": ["", "", "", "", "", ""], "best": 1, "key_points": ["", "", ""], "note": "", "subheads": [], "subtitle": ""}}
+【六】寫「這篇怎麼想的」路線圖（2026-12-19 主編：讓讀者抓大放小，先掃骨架，想深入再讀那一節）。
+這篇有 {route_n} 個小標，就寫 {route_n} 行，第 n 行對應第 n 節。連起來讀，要看得出作者的想法怎麼走：
+從開場那個問題或說法出發，被什麼推了一下、轉到哪裡，最後停在作者現在傾向哪邊，或還卡在哪裡。
+- 每行 8–30 個字、一句話，寫那一節想到哪裡；不要照抄小標，也不要寫成重點整理、建議或結論清單。
+- 最後一行不替讀者下結論，用作者自己的傾向或還沒想通的地方收。
+- 只用那一節有的事實，數字要跟正文完全一致；不要冒號，不要箭頭、編號（程式會加），不要網址。
+- 小標少於 3 個或多於 6 個，route 回空陣列。
+
+【七】補粗體：每一節都要有一句粗體，讓只掃小標和粗體的讀者也跟得上。{bold_gaps}
+
+只輸出 JSON：{{"titles": ["", "", "", "", "", ""], "best": 1, "key_points": ["", "", ""], "note": "", "subheads": [], "subtitle": "", "route": [], "bold": {{}}}}
 
 【文章】
 {body}"""
@@ -248,7 +260,8 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
         heads = [h for _, h in _SUBHEAD.findall(body or "")]
         listed = "\n".join(f"{i}. {h}" for i, h in enumerate(heads, 1)) or "（沒有小標）"
         raw = chat(_PROMPT.format(column=column or "—", title=title, subtitle=subtitle or "",
-                                  subheads=listed, body=(body or "")[:14000]))
+                                  subheads=listed, route_n=len(heads), bold_gaps=_bold_gap_request(body),
+                                  body=(body or "")[:14000]))
         data = json.loads(_extract_json_blob(raw) or "{}")
     except Exception as exc:
         print(f"[HeadlineDesk] ⚠️ 標題台失敗，保留原標題、不放重點：{str(exc)[:100]}")
@@ -310,9 +323,22 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
         for (_, a), (_, b) in zip(_SUBHEAD.findall(body), _SUBHEAD.findall(new_body)):
             if a != b:
                 print(f"[HeadlineDesk] 小標：{a} → {b}")
+    # 路線圖和補粗體由 reading_layer 在正文上把關、插入（compose 裡），這裡只把模型給的原樣交出去
     return {"title": chosen, "key_points": points, "note": note, "body": new_body, "subheads_changed": n_heads,
             "title_arm": (style_of(chosen) if chosen else style), "title_style": title_style(chosen) if chosen else None,
-            "subtitle": new_sub}
+            "subtitle": new_sub, "route": data.get("route") or [], "bold": data.get("bold") or {}}
+
+
+def _bold_gap_request(body: str) -> str:
+    """告訴模型哪幾節還沒有粗體句（2026-12-19：12 月 27 篇只有 12 篇每節都有）。"""
+    from substack_radar.reading_layer import bold_gaps
+
+    gaps = bold_gaps(body)
+    if not gaps:
+        return "這篇每一節都已經有粗體句，bold 回空物件。"
+    return ("下面這幾節還沒有粗體句：" + "、".join(f"第 {i} 節" for i in gaps) +
+            "。每一節從那一節的正文挑一句最關鍵的話，一字不改照抄（含標點、不含連結），最好 60 個字以內；"
+            "整句太長就挑那句裡最關鍵的半句（從逗號切開）。填進 bold，key 是節次，例如 {\"2\": \"那一句原文。\"}。")
 
 
 def key_points_block(points: list) -> str:

@@ -3198,6 +3198,11 @@ async def _run_inner(args: argparse.Namespace) -> int:
         source["title_style"] = _title_style(split_column_prefix(draft.title)[1])
         if desk.get("subheads_changed") and os.getenv("SUBSTACK_SUBHEAD_DESK", "1") == "1":
             draft.body_markdown = desk["body"]      # 只換小標那幾行，內文不動
+        # 抓大放小（2026-12-19 主編選「路線圖＋粗體」）：沒粗體的那節從原文挑一句加粗，
+        # 開場後放「這篇怎麼想的」路線圖。不合格就不放，正文其他字一個都不動。
+        if os.getenv("SUBSTACK_ROUTE_MAP", "1") == "1":
+            from substack_radar.reading_layer import apply_reading_layer
+            draft.body_markdown, _layer = apply_reading_layer(draft.body_markdown, desk)
         if desk.get("note"):
             # Substack Notes 草稿（2026-11-13）：站內是唯一有帶進訂閱的來源，每篇備一則讓主編貼
             (local_dir / "substack_note.txt").write_text(desk["note"] + "\n", encoding="utf-8")
