@@ -78,7 +78,7 @@ def _transcript(vid: str, prefer_zh: bool = False) -> str:
 
 
 AGY_BIN = os.path.expanduser(os.getenv("AGY_BIN", "~/.local/bin/agy"))
-AGY_MODEL = os.getenv("AGY_MODEL", "Gemini 4 Neon (High)")
+AGY_MODEL = os.getenv("AGY_MODEL", "Gemini Neon (High)")
 
 
 def _agy_transcript(vid: str, timeout_s: int = 600) -> str:

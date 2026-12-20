@@ -2739,7 +2739,7 @@ async def _run_inner(args: argparse.Namespace) -> int:
                 print(f"[Teams] ⚠️ 調研小組失敗，照舊：{type(exc).__name__}: {str(exc)[:120]}")
         # 週末旗艦寫稿用 agy 上最強的 Gemini（信哥 2026-11-21：Gemini 系優先，依任務適配）。
         # AGY_MODEL 每次組模型鏈時讀環境，會排到鏈首；不可用時照常往下備援。
-        _flagship = os.getenv("SUBSTACK_FLAGSHIP_AGY_MODEL", "Gemini 4 Neon (XHigh)").strip()
+        _flagship = os.getenv("SUBSTACK_FLAGSHIP_AGY_MODEL", "Gemini Neon (XHigh)").strip()
         if _flagship:
             os.environ["AGY_MODEL"] = _flagship
             print(f"[Company] 週末旗艦：寫手改用 agy {_flagship}")

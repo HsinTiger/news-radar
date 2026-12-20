@@ -1,12 +1,17 @@
-"""2026-12-01：程式裡寫死的 agy 模型名稱都必須是 agy 現在有的（`agy models`），下架的會回 invalid model selection。"""
+"""2026-12-01：程式裡寫死的 agy 模型名稱都必須是 agy 現在有的（`agy models`），下架的會回 invalid model selection。
+
+2026-12-20：agy 把 Gemini 的顯示名稱拿掉「4」（Gemini 4 Neon (High) → Gemini Neon (High)），另外多了 Gemini Helium。
+舊名字不算額度錯誤，每次呼叫都先失敗再靜默退回閘道（12-20 週會兩位鬼才都掉到 glm-5.3-flash），所以名單照 `agy models` 更新。
+"""
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CURRENT = {
-    *(f"Gemini 4 Neon ({e})" for e in ("Low", "Medium", "High", "XHigh")),
-    *(f"Gemini 4 Carbon ({e})" for e in ("Low", "Medium", "High")),
-    *(f"Gemini 4 Hydrogen ({e})" for e in ("Low", "Medium", "High", "XHigh")),
+    *(f"Gemini Neon ({e})" for e in ("Low", "Medium", "High", "XHigh")),
+    *(f"Gemini Carbon ({e})" for e in ("Low", "Medium", "High")),
+    *(f"Gemini Hydrogen ({e})" for e in ("Low", "Medium", "High", "XHigh")),
+    *(f"Gemini Helium ({e})" for e in ("Low", "Medium", "High", "XHigh")),
     *(f"Claude Opus 5.5 ({e})" for e in ("Low", "Medium", "High")),
     *(f"Claude Sonnet 5.5 ({e})" for e in ("Low", "Medium", "High")),
 }
@@ -48,3 +53,17 @@ def test_defaults_point_to_current_models():
     assert d["x"] in CURRENT
     assert d["m"] == "" or d["m"] in CURRENT
     assert all(m.strip() in CURRENT for m in d["mc"].split(",") if m.strip())
+
+
+def test_no_old_gemini_4_labels_left():
+    """舊名「Gemini 4 Neon (High)」這種寫法一個都不能留在程式裡（含註解，免得有人照抄）。"""
+    import re as _re
+    old = _re.compile(r"Gemini 4 (?:Neon|Carbon|Hydrogen|Argon) \(")
+    hits = []
+    for d in ("substack_radar", "src", "scripts"):
+        for p in (ROOT / d).rglob("*.py"):
+            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                if old.search(line):
+                    hits.append(f"{p.relative_to(ROOT)}:{n}")
+    assert not hits, hits
+

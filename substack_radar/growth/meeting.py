@@ -35,7 +35,7 @@ GROWTH = REPO / "data" / "private" / "growth"
 TRIES = 3
 AGY_TIMEOUT_S = 600
 MAX_OPTIONS = 3
-PREFER = {"ops": "Gemini 4 Neon (High)", "market": "Gemini 4 Carbon (High)"}   # 兩位用不同模型，看法才不會一樣
+PREFER = {"ops": "Gemini Neon (High)", "market": "Gemini Carbon (High)"}   # 兩位用不同模型，看法才不會一樣
 ROLE_ZH = {"ops": "經營鬼才", "market": "市場鬼才"}
 METRIC_ZH = {"opened": "開信人數", "comments": "留言", "likes": "按讚", "restacks": "轉貼", "subscribes": "新訂閱",
              "note_likes": "Note 讚數", "note_replies": "Note 回覆", "note_restacks": "Note 轉貼",

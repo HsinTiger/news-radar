@@ -414,7 +414,7 @@ def _agy_quota_or_hang(error: str) -> bool:
     return any(k in text for k in ("resource_exhausted", "429", "print timeout", "timeout", "quota"))
 AGY_MODEL_CHAIN = os.getenv(
     "AGY_MODEL_CHAIN",
-    "Gemini 4 Neon (High),Gemini 4 Carbon (High),Gemini 4 Hydrogen (High),Claude Sonnet 5.5 (High)",
+    "Gemini Neon (High),Gemini Carbon (High),Gemini Hydrogen (High),Claude Sonnet 5.5 (High)",
 )
 
 

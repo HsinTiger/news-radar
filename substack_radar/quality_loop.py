@@ -36,15 +36,15 @@ AGY_BIN = os.path.expanduser(os.getenv("AGY_BIN", "~/.local/bin/agy"))
 AUDIT_MODEL = os.getenv("SUBSTACK_AUDIT_MODEL", "Claude Sonnet 5.5 (High)")
 # 寫手鏈的鏈尾也是 Claude Sonnet 5.5。寫手若一路 fallback 到它，稽核再用同一個
 # 模型，「不同模型互稽」的保證就沒了——同一個模型讀自己的輸出會重現同一組盲點。
-# 這時改用 Gemini 4 Neon (High)：換家族、推理強度仍是該家族最高的一檔。
-AUDIT_FALLBACK_MODEL = os.getenv("SUBSTACK_AUDIT_FALLBACK_MODEL", "Gemini 4 Neon (High)")
+# 這時改用 Gemini Neon (High)：換家族、推理強度仍是該家族最高的一檔。
+AUDIT_FALLBACK_MODEL = os.getenv("SUBSTACK_AUDIT_FALLBACK_MODEL", "Gemini Neon (High)")
 # 稽核也要有鏈。2026-08-19 台積電那篇就是這樣掉的：agy 的 Claude 供應端整批
 # 掛掉（Opus 與 Sonnet 都回 "Agent execution terminated due to error"，跟 .env
 # 裡 8/10 記錄的同一個故障），稽核直接放棄，稿子未經修訂就出去。寫手早就有
 # AGY_MODEL_CHAIN 當後備，稽核卻只有一個模型——這是漏掉的一半。
 AUDIT_MODEL_CHAIN = [m.strip() for m in os.getenv(
     "SUBSTACK_AUDIT_MODEL_CHAIN",
-    "Claude Sonnet 5.5 (High),Gemini 4 Neon (High),Gemini 4 Hydrogen (High)",
+    "Claude Sonnet 5.5 (High),Gemini Neon (High),Gemini Hydrogen (High)",
 ).split(",") if m.strip()]
 
 
