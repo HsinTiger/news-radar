@@ -1,0 +1,439 @@
+"""Gemini 網頁版寫手（2026-12-21 主編：寫稿先用網頁版，不行才 agy，再不行才 Claude）。
+
+測：開關、暫停、鎖、「答完了沒」的判斷，以及三個接點（寫稿主迴圈、小修／重寫、週會）——
+網頁版失敗時一定要照舊走 agy。全部用假頁面／假函式，絕不開真的 Chrome（conftest 也擋著）。
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import fcntl
+import os
+import types
+from datetime import datetime, timedelta
+
+import pytest
+from pydantic import BaseModel
+
+from src import gemini_web as gw
+
+NEON = "Gemini Neon (High)"
+
+
+@pytest.fixture
+def web_on(monkeypatch, tmp_path):
+    prof = tmp_path / "profile"
+    prof.mkdir()
+    monkeypatch.setattr(gw, "PROFILE", prof)
+    monkeypatch.setenv("GEMINI_WEB", "1")
+    monkeypatch.delenv("GEMINI_WEB_MODE", raising=False)
+    monkeypatch.setattr(gw, "sys", types.SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(gw, "_ensure_chrome", lambda: None)
+    return prof
+
+
+def _calls():
+    from src import run_log
+    path = run_log.LOG_DIR / "llm_calls.csv"
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [(r["provider"], r["ok"]) for r in csv.DictReader(f)]
+
+
+# ---------- 開關與暫停 ----------
+
+def test_mode_for_routes_gemini_only(monkeypatch):
+    monkeypatch.delenv("GEMINI_WEB_MODE", raising=False)
+    assert gw.mode_for(NEON) == "Neon"
+    assert gw.mode_for("Gemini Hydrogen (Medium)") == "Neon"   # 氦遇長題答非所問（12-21 實測），一律 Neon
+    assert gw.mode_for("gemini-4-carbon-high") == "Neon"       # Carbon 要 Ultra，Pro 帳號沒有
+    assert gw.mode_for("Claude Sonnet 5.5 (High)") is None
+    assert gw.mode_for(None) is None
+
+
+def test_enabled_needs_switch_mac_and_profile(web_on, monkeypatch):
+    assert gw.enabled()
+    monkeypatch.setenv("GEMINI_WEB", "0")
+    assert not gw.enabled()
+    monkeypatch.setenv("GEMINI_WEB", "1")
+    monkeypatch.setattr(gw, "sys", types.SimpleNamespace(platform="linux"))   # 雲端排程沒有這個 Chrome
+    assert not gw.enabled()
+    monkeypatch.setattr(gw, "sys", types.SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(gw, "PROFILE", web_on / "missing")
+    assert not gw.enabled()
+
+
+def test_wants_respects_off_pause_length_and_failures(web_on, monkeypatch):
+    assert gw.wants(NEON, "短題")
+    assert not gw.wants("Claude Opus 5.5 (High)", "短題")
+    with gw.off():
+        assert not gw.wants(NEON, "短題")
+    assert gw.wants(NEON)                                   # off() 只管那一段
+    assert not gw.wants(NEON, "字" * (gw.MAX_CHARS + 1))
+    monkeypatch.setattr(gw, "_fails", gw.MAX_FAILS_PER_PROCESS)
+    assert not gw.wants(NEON)
+    monkeypatch.setattr(gw, "_fails", 0)
+    gw.pause("captcha", "測試")
+    assert not gw.wants(NEON)
+
+
+def test_pause_lengths_and_expiry():
+    now = datetime(2026, 12, 21, 6, 0)
+    gw.pause("login", "要重新登入", now=now)
+    info = gw.paused(now=now + timedelta(hours=11, minutes=59))
+    assert info and info["kind"] == "login"
+    assert gw.paused(now=now + timedelta(hours=12, minutes=1)) is None
+    gw.pause("quota", "上限", now=now)
+    assert gw.paused(now=now + timedelta(hours=4, minutes=59))
+    assert gw.paused(now=now + timedelta(hours=5, minutes=1)) is None
+
+
+# ---------- ask() ----------
+
+def test_ask_success_resets_failures(web_on, monkeypatch):
+    monkeypatch.setattr(gw, "_fails", 1)
+    seen = {}
+
+    def fake_run(prompt, mode, wait_s):
+        seen.update(prompt=prompt, mode=mode, wait_s=wait_s)
+        return "答案"
+
+    monkeypatch.setattr(gw, "_run", fake_run)
+    assert gw.ask("題目", NEON, 600) == "答案"
+    assert seen == {"prompt": "題目", "mode": "Neon", "wait_s": 600}
+    assert gw._fails == 0
+
+
+def test_ask_refuses_when_switched_off(monkeypatch):
+    monkeypatch.setattr(gw, "_run", lambda *a: pytest.fail("關掉了還去開網頁"))
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw.ask("題目", NEON, 600)
+    assert ei.value.kind == "skip"
+
+
+def test_ask_captcha_pauses_and_raises(web_on, monkeypatch):
+    def fake_run(*_a):
+        raise gw.GeminiWebUnavailable("證明你是人類", "captcha")
+
+    monkeypatch.setattr(gw, "_run", fake_run)
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw.ask("題目", NEON, 600)
+    assert ei.value.kind == "captcha"
+    assert gw.paused()["kind"] == "captcha"
+    assert not gw.wants(NEON)
+
+
+def test_ask_retries_once_on_non_answer(web_on, monkeypatch):
+    calls = []
+
+    def fake_run(*_a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise gw.GeminiWebUnavailable("答非所問：我只是個語言模型", "non_answer")
+        return "第二次就好"
+
+    monkeypatch.setattr(gw, "_run", fake_run)
+    assert gw.ask("題目", NEON, 600) == "第二次就好"
+    assert len(calls) == 2
+
+
+def test_two_plain_errors_pause_for_an_hour(web_on, monkeypatch):
+    def boom(*_a):
+        raise RuntimeError("頁面爆了")
+
+    monkeypatch.setattr(gw, "_run", boom)
+    for _ in range(2):
+        with pytest.raises(gw.GeminiWebUnavailable):
+            gw.ask("題目", NEON, 600)
+    assert gw.paused()["kind"] == "flaky"
+
+
+def test_busy_lock_does_not_count_as_failure(web_on, monkeypatch):
+    monkeypatch.setattr(gw, "LOCK_WAIT_S", 0)
+    monkeypatch.setattr(gw, "_run", lambda *a: pytest.fail("鎖在別人手上還去開網頁"))
+    gw.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(gw.LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(gw.GeminiWebUnavailable) as ei:
+            gw.ask("題目", NEON, 600)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    assert ei.value.kind == "busy"
+    assert gw._fails == 0 and gw.paused() is None
+
+
+# ---------- 「答完了沒」：假頁面 ----------
+
+def S(n, stop, copy, text):
+    return {"n": n, "stop": stop, "copy": copy, "text": text}
+
+
+class _Loc:
+    def __init__(self, page, kind):
+        self.page, self.kind = page, kind
+
+    @property
+    def first(self):
+        return self
+
+    @property
+    def last(self):
+        return self
+
+    def count(self):
+        st = self.page.state
+        return {"resp": st["n"], "copy": int(st["copy"]), "md": 1}.get(self.kind, 0)
+
+    def locator(self, sel):
+        return _Loc(self.page, "copy" if sel == gw.SEL_COPY else "md")
+
+    def inner_text(self, timeout=None):
+        return self.page.state["text"]
+
+    def click(self, timeout=None):
+        self.page.clicked.append(self.kind)
+
+
+class _Page:
+    url = "https://gemini.google.com/app"
+
+    def __init__(self, states, copied=None):
+        self.states, self.i, self.copied, self.clicked = states, 0, copied, []
+
+    @property
+    def state(self):
+        return self.states[min(self.i, len(self.states) - 1)]
+
+    def wait_for_timeout(self, _ms):
+        self.i += 1
+
+    def locator(self, sel):
+        return _Loc(self, "resp" if sel == gw.SEL_RESP else "other")
+
+    def evaluate(self, js):
+        if js == gw.JS_STOP_VISIBLE:
+            return self.state["stop"]
+        if js == gw.JS_COPY_HOOK:
+            return None
+        if "__nrCopied" in js:
+            return self.copied
+        return ""
+
+
+def test_wait_answer_waits_for_stop_button_and_stable_text():
+    page = _Page([S(0, False, False, ""), S(1, True, False, "寫到一半"), S(1, True, False, "寫到一半，還在寫"),
+                  S(1, False, True, "完整答案"), S(1, False, True, "完整答案")], copied="完整答案（複製鈕）")
+    assert gw._wait_answer(page, 0, 120) == "完整答案（複製鈕）"
+    assert "copy" in page.clicked
+
+
+def test_wait_answer_falls_back_to_markdown_text():
+    page = _Page([S(1, False, True, "畫面上的答案")] * 3, copied=None)
+    assert gw._wait_answer(page, 0, 120) == "畫面上的答案"
+
+
+def test_short_limit_reply_counts_as_quota():
+    t = "你已達到今天的使用上限，請稍後再試。"
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw._wait_answer(_Page([S(1, False, True, t)] * 3, copied=t), 0, 120)
+    assert ei.value.kind == "quota"
+
+
+def test_long_answer_mentioning_limits_is_fine():
+    t = "台股融資餘額已達上限的說法不對。" + "內容" * 300
+    assert gw._wait_answer(_Page([S(1, False, True, t)] * 3, copied=t), 0, 120) == t
+
+
+def test_non_answer_is_flagged():
+    t = "我只是個語言模型，對這個內容無法了解或回應，所以無法幫上忙。"
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw._wait_answer(_Page([S(1, False, True, t)] * 3, copied=t), 0, 120)
+    assert ei.value.kind == "non_answer"
+
+
+def test_wait_answer_gives_up_after_deadline(monkeypatch):
+    clock = iter(range(0, 100_000, 50))
+    monkeypatch.setattr(gw, "time", types.SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda s: None))
+    with pytest.raises(gw.GeminiWebUnavailable, match="還沒答完"):
+        gw._wait_answer(_Page([S(1, True, False, "一直在寫")]), 0, 120)
+
+
+def test_login_redirect_is_reported_as_login():
+    page = _Page([S(0, False, False, "")])
+    page.url = "https://accounts.google.com/v3/signin/identifier?continue=https://gemini.google.com"
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw._wait_answer(page, 0, 120)
+    assert ei.value.kind == "login"
+
+
+# ---------- 接點一：小修／重寫／稽核（quality_loop._run_agy_once） ----------
+
+def test_quality_loop_uses_web_first(monkeypatch):
+    from substack_radar import quality_loop as ql
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": True)
+    monkeypatch.setattr(gw, "ask", lambda prompt, model, timeout_s=None: "網頁版的稿")
+    monkeypatch.setattr(ql, "_run_agy_once_impl", lambda *a: pytest.fail("網頁版成功就不該叫 agy"))
+    assert ql._run_agy_once("題目", NEON, 600) == "網頁版的稿"
+    assert ql._LAST_PROVIDER["name"] == "gemini_web"
+    assert _calls() == [("gemini_web", "Y")]
+
+
+def test_quality_loop_falls_back_to_agy_when_web_fails(monkeypatch):
+    from substack_radar import quality_loop as ql
+
+    def web_fail(prompt, model, timeout_s=None):
+        raise gw.GeminiWebUnavailable("要重新登入", "login")
+
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": True)
+    monkeypatch.setattr(gw, "ask", web_fail)
+    monkeypatch.setattr(ql, "_run_agy_once_impl", lambda prompt, model, timeout_s: "agy 的稿")
+    assert ql._run_agy_once("題目", NEON, 600) == "agy 的稿"
+    assert ql._LAST_PROVIDER["name"] == "antigravity_cli"
+    assert _calls() == [("gemini_web", "N"), ("antigravity_cli", "Y")]
+
+
+def test_quality_loop_does_not_call_dead_agy_after_web_fails(monkeypatch):
+    from src import llm_brain
+    from substack_radar import quality_loop as ql
+
+    def web_fail(prompt, model, timeout_s=None):
+        raise gw.GeminiWebUnavailable("頁面改版", "error")
+
+    monkeypatch.setattr(llm_brain, "_AGY_DEAD_SNAPSHOT", {"gemini"})
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": True)
+    monkeypatch.setattr(gw, "ask", web_fail)
+    monkeypatch.setattr(ql, "_run_agy_once_impl", lambda *a: pytest.fail("agy 的 Gemini 沒額度還去叫"))
+    with pytest.raises(RuntimeError, match="agy 這家也沒額度"):
+        ql._run_agy_once("題目", NEON, 600)
+
+
+def test_dead_gemini_family_still_gets_web(monkeypatch):
+    from src import llm_brain
+    from substack_radar import quality_loop as ql
+    monkeypatch.setattr(llm_brain, "_AGY_DEAD_SNAPSHOT", {"gemini", "claude"})
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": True)
+    assert not ql.agy_family_dead(NEON)
+    assert ql.agy_family_dead("Claude Opus 5.5 (High)")
+    assert not ql.agy_is_dead()
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": False)
+    assert ql.agy_family_dead(NEON) and ql.agy_is_dead()
+
+
+def test_writer_label_says_web(monkeypatch):
+    from substack_radar import quality_loop as ql
+    monkeypatch.setenv("SUBSTACK_COMPOSER_BACKEND", "antigravity_cli,gateway,claude_cli")
+    monkeypatch.setattr(ql, "_web_wants", lambda m, p="": True)
+    monkeypatch.setattr(gw, "ask", lambda prompt, model, timeout_s=None: "重寫好的稿")
+    monkeypatch.setattr("src.llm_brain._agy_model_chain", lambda: [NEON, "Claude Opus 5.5 (High)"])
+    text, label = ql.run_writer_text("重寫", 600)
+    assert text == "重寫好的稿"
+    assert label.startswith("Gemini 網頁版")
+
+
+# ---------- 接點二：週會不走網頁版（兩位鬼才要兩個不同模型） ----------
+
+def test_growth_meeting_never_uses_web(monkeypatch):
+    from substack_radar import quality_loop as ql
+    from substack_radar.growth import meeting
+    seen = []
+
+    def fake_once(prompt, model, timeout_s):
+        seen.append(gw._OFF.get())
+        return "建議"
+
+    monkeypatch.setattr(ql, "_run_agy_once", fake_once)
+    monkeypatch.setattr(ql, "agy_family_dead", lambda m: False)
+    out, model = meeting._agy_chat("題目", NEON)
+    assert (out, model, seen) == ("建議", NEON, [True])
+    assert gw._OFF.get() is False
+
+
+# ---------- 接點三：寫稿主迴圈（llm_brain） ----------
+
+class _Out(BaseModel):
+    title: str
+
+
+def test_try_agy_web_returns_parsed_json(monkeypatch):
+    from src import llm_brain
+    monkeypatch.setattr(gw, "ask", lambda prompt, model, timeout_s=None: '好的：```json\n{"title": "網頁版"}\n```')
+
+    async def no_agy(*_a, **_k):
+        raise AssertionError("網頁版成功就不該叫 agy")
+
+    monkeypatch.setattr(llm_brain.asyncio, "create_subprocess_exec", no_agy)
+    r = asyncio.run(llm_brain._try_agy(system="系統", prompt="題目", response_model=_Out, timeout_s=600,
+                                       model_name=NEON, allow_web=True))
+    assert r.data.title == "網頁版" and r.provider == "gemini_web"
+
+
+def test_try_agy_web_only_does_not_call_agy(monkeypatch):
+    from src import llm_brain
+
+    def web_fail(*_a, **_k):
+        raise gw.GeminiWebUnavailable("頁面改版", "error")
+
+    async def no_agy(*_a, **_k):
+        raise AssertionError("web_only 不准叫 agy")
+
+    monkeypatch.setattr(gw, "ask", web_fail)
+    monkeypatch.setattr(llm_brain.asyncio, "create_subprocess_exec", no_agy)
+    r = asyncio.run(llm_brain._try_agy(system="系統", prompt="題目", response_model=_Out, timeout_s=600,
+                                       model_name=NEON, allow_web=True, web_only=True))
+    assert r.data is None and r.provider == "gemini_web" and "gemini_web" in r.raw_error
+    assert _calls() == [("gemini_web", "N")]
+
+
+def _fake_chain(monkeypatch, chain, dead=frozenset(), web_answers=False):
+    from src import llm_brain
+    calls = []
+
+    async def fake_try_agy(**kw):
+        calls.append((kw["model_name"], kw["allow_web"], kw["web_only"]))
+        if kw["allow_web"] and web_answers:
+            return llm_brain.LLMResult(data=_Out(title="網頁版"), provider="gemini_web", model="Gemini 網頁版 Neon")
+        if kw["allow_web"] and kw["web_only"]:          # 跟真的 _try_agy 一樣：只試網頁版、失敗就回 gemini_web
+            return llm_brain.LLMResult(data=None, provider="gemini_web", model="Gemini 網頁版 Neon",
+                                       raw_error="gemini_web: 頁面改版")
+        return llm_brain.LLMResult(data=None, provider="antigravity_cli", model=kw["model_name"],
+                                   raw_error="schema 不合")
+
+    monkeypatch.setattr(llm_brain, "_try_agy", fake_try_agy)
+    monkeypatch.setattr(llm_brain, "_agy_available", lambda: True)
+    monkeypatch.setattr(llm_brain, "_agy_model_chain", lambda: list(chain))
+    monkeypatch.setattr(llm_brain, "_dead_families_snapshot", lambda: set(dead))
+    monkeypatch.setattr(llm_brain, "_gemini_web_ok", lambda m: "gemini" in m.lower())
+    monkeypatch.setattr(llm_brain, "AGY_RETRIES_PER_MODEL", 2)
+    r = asyncio.run(llm_brain.call_for_json(system="s", prompt="p", response_model=_Out,
+                                            backends=("antigravity_cli",)))
+    return r, calls
+
+
+def test_writer_loop_tries_web_once_then_agy(monkeypatch):
+    r, calls = _fake_chain(monkeypatch, [NEON, "Gemini Hydrogen (Medium)"])
+    assert r.data is None
+    assert [c[1] for c in calls] == [True, False, False, False]      # 網頁版只試第一次
+    assert not any(c[2] for c in calls)
+
+
+def test_writer_loop_web_success_is_logged_as_web(monkeypatch):
+    r, calls = _fake_chain(monkeypatch, [NEON, "Claude Opus 5.5 (High)"], web_answers=True)
+    assert r.data.title == "網頁版" and len(calls) == 1
+    assert _calls() == [("gemini_web", "Y")]
+
+
+def test_dead_gemini_family_gets_web_only_once(monkeypatch):
+    r, calls = _fake_chain(monkeypatch, [NEON, "Gemini Hydrogen (Medium)", "Claude Opus 5.5 (High)"],
+                           dead={"gemini"})
+    assert calls == [(NEON, True, True),
+                     ("Claude Opus 5.5 (High)", False, False), ("Claude Opus 5.5 (High)", False, False)]
+
+
+def test_failed_chain_after_web_only_is_logged_once_as_web(monkeypatch):
+    # 只剩網頁版可試、網頁版又失敗：網頁版那筆失敗在 _try_agy 裡記，主迴圈收尾照舊記 agy，不重複記成網頁版。
+    r, calls = _fake_chain(monkeypatch, [NEON], dead={"gemini"})
+    assert r.data is None and calls == [(NEON, True, True)]
+    assert _calls() == [("antigravity_cli", "N")]

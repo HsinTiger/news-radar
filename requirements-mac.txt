@@ -17,3 +17,10 @@
 # put_draft / prepublish_draft / publish_draft 都存在於已檢查的 0.1.18 與
 # 0.2.0；發布成功仍以公開 URL 的無 cookie 回讀為準。
 python-substack>=0.1.18
+
+# ============================================================
+# Gemini 網頁版寫手（src/gemini_web.py，2026-12-21）
+# ============================================================
+# 寫稿先用 Gemini 網頁版：程式用 Chrome 除錯連線操作專用 Chrome（主編登入一次），
+# 不另外下載瀏覽器（連的是本機 Google Chrome，不用跑 playwright install）。
+playwright>=1.66

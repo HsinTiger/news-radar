@@ -86,7 +86,15 @@ def _write(path: Path, obj) -> None:
 # ---------- 兩位鬼才 ----------
 
 def _agy_chat(prompt: str, prefer: str) -> tuple[str, str]:
-    """先用指定的模型；agy 不能用就照寫手鏈往下，全掛才走閘道開源模型。回（輸出, 模型）。"""
+    """先用指定的模型；agy 不能用就照寫手鏈往下，全掛才走閘道開源模型。回（輸出, 模型）。
+    週會不走 Gemini 網頁版：兩位鬼才要兩個不同模型，網頁版只有 Neon 一種（2026-12-21）。"""
+    from src import gemini_web
+
+    with gemini_web.off():
+        return _agy_chat_impl(prompt, prefer)
+
+
+def _agy_chat_impl(prompt: str, prefer: str) -> tuple[str, str]:
     from src.llm_brain import _agy_model_chain
     from substack_radar.quality_loop import (_run_agy_once, agy_family_dead, agy_is_dead, note_agy_failure,
                                              run_fallback_text)

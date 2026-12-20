@@ -90,6 +90,25 @@ def _isolate_live_runtime_markers(tmp_path_factory, monkeypatch):
     except Exception:
         pass
     try:
+        # 測試絕不准去點真的 Gemini 網頁版（2026-12-21）：設定檔指到不存在的地方＝關掉；
+        # 暫停標記和鎖也放暫存目錄；真的開網頁那一步換成直接報錯。
+        from src import gemini_web
+        monkeypatch.setenv("GEMINI_WEB", "0")
+        monkeypatch.setattr(gemini_web, "STATE_DIR", sandbox / "gemini-web")
+        monkeypatch.setattr(gemini_web, "PROFILE", sandbox / "gemini-web" / "no-profile")
+        monkeypatch.setattr(gemini_web, "MARKER", sandbox / "gemini-web" / "pause.json")
+        monkeypatch.setattr(gemini_web, "LOCK", sandbox / "gemini-web" / "lock")
+        monkeypatch.setattr(gemini_web, "_fails", 0)
+        monkeypatch.setattr(gemini_web, "_close_registered", True)
+
+        def _no_real_chrome(*_a, **_k):
+            raise AssertionError("測試不准開真的 Chrome")
+
+        monkeypatch.setattr(gemini_web, "_ensure_chrome", _no_real_chrome)
+        monkeypatch.setattr(gemini_web, "_run", _no_real_chrome)
+    except Exception:
+        pass
+    try:
         from src import llm_brain
         monkeypatch.setattr(llm_brain, "AGY_DEAD_MARKER", sandbox / ".agy_dead.json")
         monkeypatch.setattr(llm_brain, "_AGY_DEAD_SNAPSHOT", set())   # 行程內狀態也不准跨測試殘留

@@ -1,6 +1,6 @@
 # LLM 模型調用順序（Model Routing）
 
-**最後更新：2026-07-29**
+**最後更新：2026-07-29**（2026-12-21 補：§0.5 Gemini 網頁版排在 agy 前面；其餘段落有些已過時，以程式碼為準）
 
 這份文件是 `src/llm_brain.py` + `substack_radar/composer.py` 實際行為的地圖。
 所有順序都以程式碼為準，不是規劃書 —— 改了程式要回來改這裡。
@@ -12,6 +12,29 @@
 - **Substack 寫稿**（長文）：`agy`（Antigravity CLI，你的 Google AI Pro 額度）→ Gemini API key → opencode → cerebras → groq。**沒有 Claude。**
 - **其他所有 LLM 呼叫**（評分、分類、Meta 短文…）：Mac 上 `claude_cli` 先、雲端 `litellm` 先。
 - **Substack 一次性投稿在雲端只入庫，寫稿一律在 Mac 跑**（雲端 runner 沒裝 agy / claude CLI）。
+
+---
+
+## 0.5 Gemini 網頁版排第一（2026-12-21 起）
+
+主編定的順序：**Gemini 網頁版 → agy → 閘道開源模型 → Claude**。網頁版用的是他 Google AI Pro 的網頁額度，
+跟 agy 分開算；程式自己點，不經過 AI，所以不花 token。
+
+- 程式：`src/gemini_web.py`。用 Playwright 的 Chrome 除錯連線（埠 9339）操作**專用 Chrome 設定檔**
+  `~/Library/Application Support/news-radar/gemini-chrome`（主編自己登入一次）。每題開新分頁、臨時對話、
+  選「深入分析 · Neon」、貼題目、等停止鈕消失、按複製鈕把全文抄回來（攔在頁面裡，不碰系統剪貼簿）。
+  跑完的行程結束時把程式開的 Chrome 關掉。
+- 接在兩個地方，只接 agy 的 **Gemini** 家族（Claude 家族照舊走 agy）：
+  - 寫稿主迴圈 `src/llm_brain.py` 的 `antigravity_cli` 分支：每次呼叫只試網頁版一次，不行就照舊跑 agy 的鏈；
+    agy 的 Gemini 已知沒額度時只試網頁版、不再叫 agy。紀錄 provider 記成 `gemini_web`。
+  - 小修／重寫／稽核 `substack_radar/quality_loop.py:_run_agy_once`。
+- 週會兩位鬼才不走網頁版（要兩個不同模型，網頁版只有 Neon）：`gemini_web.off()`。
+- 「全天候貼心協助 · 氦」遇 2.9 萬字題目會回「我只是個語言模型」；Carbon 要 Ultra。所以一律 Neon（`GEMINI_WEB_MODE` 可改）。
+- 碰到登入頁、「證明你是人類」→ 暫停 12 小時；額度上限 → 5 小時；同一行程連錯兩次 → 1 小時。暫停期間直接走 agy。
+  暫停記號：`~/Library/Application Support/news-radar/gemini_web_pause.json`（刪掉就解除）。
+- 一次只跑一題（檔案鎖），別的排程在用就最多等 4 分鐘，再不行這題走 agy。
+- 關掉：`.env` 設 `GEMINI_WEB=0`。測試一律關（`tests/conftest.py`）。
+- 網頁改版時只要改 `gemini_web.py` 裡「操作網頁」那一段的選擇器。
 
 ---
 

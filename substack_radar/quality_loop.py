@@ -215,10 +215,28 @@ def _audit_prompt(article_md: str, violations: list[Violation], fact_block: str)
 _AGY_DEAD_FAMILIES: set = set()
 
 
-def agy_family_dead(model: str) -> bool:
+def _web_wants(model: str, prompt: str = "") -> bool:
+    """Gemini 網頁版這題接不接（2026-12-21 主編：寫稿先用網頁版，不行才 agy，再不行才 Claude）。"""
+    try:
+        from src import gemini_web
+        return gemini_web.wants(model, prompt)
+    except Exception:
+        return False
+
+
+def _agy_known_dead(model: str) -> bool:
     from src.llm_brain import _agy_family, _dead_families_snapshot
 
     return _agy_family(model) in (_AGY_DEAD_FAMILIES | _dead_families_snapshot())
+
+
+def agy_family_dead(model: str) -> bool:
+    """這個模型這次還值不值得試。agy 的 Gemini 沒額度、但網頁版還能用 → 還值得（只試網頁版）。"""
+    if not _agy_known_dead(model):
+        return False
+    from src.llm_brain import _agy_family
+
+    return not (_agy_family(model) == "gemini" and _web_wants(model))
 
 
 def agy_is_dead() -> bool:
@@ -229,6 +247,8 @@ def agy_is_dead() -> bool:
         known = _AGY_DEAD_FAMILIES | _dead_families_snapshot()
     except Exception:
         known = _AGY_DEAD_FAMILIES
+    if _web_wants("Gemini Neon (High)"):
+        return False            # 網頁版還能用，Gemini 那幾個還要走一輪（先網頁版、再 agy）
     return {"claude", "gemini"} <= known
 
 
@@ -282,7 +302,22 @@ def _logged(provider: str, impl, model_label: str, *args):
     return out
 
 
+_LAST_PROVIDER = {"name": "antigravity_cli"}
+
+
 def _run_agy_once(prompt: str, model: str, timeout_s: int) -> str:
+    # 2026-12-21 主編：寫稿先用 Gemini 網頁版（他的 Pro 額度、程式自己點，不花 token），不行才 agy。
+    if _web_wants(model, prompt):
+        from src import gemini_web
+        try:
+            out = _logged("gemini_web", gemini_web.ask, gemini_web.label_for(model), prompt, model, timeout_s)
+            _LAST_PROVIDER["name"] = "gemini_web"
+            return out
+        except Exception as exc:
+            if _agy_known_dead(model):      # agy 這家已知沒額度：不再白叫一次 agy
+                raise RuntimeError(f"Gemini 網頁版不行（{str(exc)[:80]}），agy 這家也沒額度") from exc
+            print(f"[GeminiWeb] ⚠️ 網頁版這題不行，改走 agy：{str(exc)[:100]}")
+    _LAST_PROVIDER["name"] = "antigravity_cli"
     return _logged("antigravity_cli", _run_agy_once_impl, model, prompt, model, timeout_s)
 
 
@@ -883,7 +918,11 @@ def run_writer_text(prompt: str, timeout_s: int) -> tuple[str, str]:
             from src.llm_brain import _agy_model_chain
             for model in [m for m in _agy_model_chain() if not agy_family_dead(m)]:
                 try:
-                    return _run_agy_once(prompt, model, timeout_s), f"agy {model}"
+                    text = _run_agy_once(prompt, model, timeout_s)
+                    if _LAST_PROVIDER["name"] == "gemini_web":
+                        from src import gemini_web
+                        return text, gemini_web.label_for(model)
+                    return text, f"agy {model}"
                 except Exception as exc:
                     note_agy_failure(exc, model)
                     last = exc

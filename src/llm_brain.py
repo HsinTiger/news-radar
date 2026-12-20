@@ -510,6 +510,30 @@ def _compact_schema_for_prompt(response_model: Type[T]) -> tuple[str, tuple[str,
     return compact, required
 
 
+def _clean_json_reply(out: str) -> str:
+    """去掉 ``` 圍欄；前後夾話就抽第一個 { 到最後一個 }（agy 和 Gemini 網頁版共用）。"""
+    text = (out or "").strip()
+    for fence in ("```json", "```"):
+        if text.startswith(fence):
+            text = text[len(fence):]
+    if text.endswith("```"):
+        text = text[:-3]
+    text = text.strip()
+    if not text.startswith("{"):
+        i, j = text.find("{"), text.rfind("}")
+        if i != -1 and j > i:
+            text = text[i:j + 1]
+    return text
+
+
+def _gemini_web_ok(model: str) -> bool:
+    try:
+        from src import gemini_web
+        return _agy_family(model) == "gemini" and gemini_web.wants(model)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def _try_agy(
     *,
     system: str,
@@ -517,6 +541,8 @@ async def _try_agy(
     response_model: Type[T],
     timeout_s: float,
     model_name: Optional[str] = None,
+    allow_web: bool = False,
+    web_only: bool = False,
 ) -> LLMResult[T]:
     """Antigravity CLI（agy）：AI Pro 訂閱 → gemini-3.1-pro，token-free、headless。
     `agy -p` 輸出純文字（無 -o json envelope），故 stdout 本身就是要解析的 JSON 回應。
@@ -536,6 +562,25 @@ async def _try_agy(
         f"2. 只輸出一個 raw JSON 物件（無 markdown 圍欄、無任何說明或思考過程）。\n"
         f"3. JSON **必含 schema 全部必填欄位**：{required}。所有欄位遵守上方標示的型別與列舉值。"
     )
+    if allow_web:
+        # 2026-12-21 主編：寫稿先用 Gemini 網頁版（他的 Pro 額度、程式自己點，不花 token），不行才 agy。
+        from src import gemini_web
+        from src import run_log as _rl
+        _t_web = _rl.Timer()
+        try:
+            web_text = await asyncio.to_thread(gemini_web.ask, full_prompt, model_name, int(timeout_s))
+            parsed = response_model.model_validate_json(_clean_json_reply(web_text))
+            return LLMResult(data=parsed, provider="gemini_web", model=gemini_web.label_for(model_name))
+        except Exception as e:  # noqa: BLE001
+            web_err = f"{type(e).__name__}: {str(e)[:160]}"
+            print(f"[llm_brain] ⚠️ Gemini 網頁版這題不行，{'這家 agy 沒額度，換下一個' if web_only else '改走 agy'}："
+                  f"{web_err[:100]}")
+            if getattr(e, "kind", "") != "skip":
+                _rl.log_call(provider="gemini_web", model=gemini_web.label_for(model_name), ok=False,
+                             seconds=_t_web.seconds, note=web_err)
+            if web_only:
+                return LLMResult(data=None, provider="gemini_web", model=gemini_web.label_for(model_name),
+                                 raw_error=f"gemini_web: {web_err}")
     cmd = [
         AGY_BIN, "-p", full_prompt,
         "--model", model_name,
@@ -579,19 +624,7 @@ async def _try_agy(
                     print(f"[llm_brain] ⟳ agy 第 {idx + 1} 組帳號{reason}，換第 {idx + 2} 組。")
                     continue
                 break
-            text = out.strip()
-            for fence in ("```json", "```"):
-                if text.startswith(fence):
-                    text = text[len(fence):]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-            # agy 偶爾在 JSON 前後夾話 → 抽第一個 { 到最後一個 }
-            if not text.startswith("{"):
-                i, j = text.find("{"), text.rfind("}")
-                if i != -1 and j > i:
-                    text = text[i:j + 1]
-            parsed = response_model.model_validate_json(text)
+            parsed = response_model.model_validate_json(_clean_json_reply(out))
             if idx > 0:
                 print(f"[llm_brain] ℹ️ agy 換用第 {idx + 1} 組帳號成功。")
             return LLMResult(data=parsed, provider="antigravity_cli", model=model_name)
@@ -1779,24 +1812,33 @@ async def call_for_json(
             _dead_families: set = _dead_families_snapshot()   # 本行程或近 3 小時其他排程已知沒額度的家族直接跳過
             global _LAST_AGY_EXHAUSTED
             _LAST_AGY_EXHAUSTED = False
+            _web_tried = False      # Gemini 網頁版每次呼叫只試一次（2026-12-21），不行就照舊走 agy 的鏈
             for _idx, _agy_model in enumerate(_agy_model_chain()):
-                if _agy_family(_agy_model) in _dead_families:
+                # 這家 agy 已知沒額度：網頁版還沒試過就只試網頁版（不再叫 agy），試過了就照舊跳過。
+                _family_dead = _agy_family(_agy_model) in _dead_families
+                if _family_dead and (_web_tried or not _gemini_web_ok(_agy_model)):
                     continue
                 for _attempt in range(AGY_RETRIES_PER_MODEL):
+                    _allow_web = (not _web_tried) and _gemini_web_ok(_agy_model)
+                    _web_tried = _web_tried or _allow_web
                     result = await _try_agy(
                         system=system,
                         prompt=prompt,
                         response_model=response_model,
                         timeout_s=timeout_s,
                         model_name=_agy_model,
+                        allow_web=_allow_web,
+                        web_only=_family_dead,
                     )
-                    if result.data is not None:
+                    if result.data is not None or _family_dead:
                         break
                     if _attempt + 1 < AGY_RETRIES_PER_MODEL:
                         print(f"[llm_brain] ↻ agy「{_agy_model}」第 {_attempt + 1} 次未產出"
                               f"（{str(result.raw_error)[:60]}），重試。")
                 if result.data is not None:
                     break
+                if _family_dead:
+                    continue
                 if _agy_quota_or_hang(result.raw_error):
                     _dead_families.add(_agy_family(_agy_model))
                     _AGY_DEAD_SNAPSHOT.update(_dead_families)
@@ -1857,7 +1899,10 @@ async def call_for_json(
             continue
 
         _run_log.log_call(
-            provider=name, model=result.model, ok=result.data is not None, seconds=_t_backend.seconds,
+            # 網頁版成功才記 gemini_web；網頁版失敗那筆在 _try_agy 裡已經記過，這裡照舊記 agy。
+            provider="gemini_web" if (result.data is not None and getattr(result, "provider", "") == "gemini_web")
+            else name,
+            model=result.model, ok=result.data is not None, seconds=_t_backend.seconds,
             input_tokens=getattr(result, "input_tokens", None), output_tokens=getattr(result, "output_tokens", None),
             note="" if result.data is not None else (result.raw_error or ""),
             stage_name=_run_log._stage.get() or getattr(response_model, "__name__", ""),
