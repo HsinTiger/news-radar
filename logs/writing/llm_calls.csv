@@ -1053,3 +1053,28 @@ time,run,stage,provider,model,ok,seconds,input_tokens,output_tokens,note
 2026-12-18T17:27:14,2026-12-18 17:09 morning,,antigravity_cli,Gemini 4 Neon (High),Y,83.5,,,
 2026-12-18T17:28:28,2026-12-18 17:09 morning,,antigravity_cli,Gemini 4 Neon (High),Y,72.5,,,
 2026-12-18T17:28:58,2026-12-18 17:09 morning,,antigravity_cli,Gemini 4 Neon (High),Y,30.5,,,
+2026-12-20T19:01:47,,,antigravity_cli,Gemini 4 Neon (High),N,3.0,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:01:49,,,antigravity_cli,Gemini 4 Carbon (High),N,2.0,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:01:51,,,antigravity_cli,Gemini 4 Hydrogen (High),N,2.2,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:01:54,,,antigravity_cli,Claude Sonnet 5.5 (High),N,2.7,,,agy exit=3: error: Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 123h31m29s. AGY_ERR
+2026-12-20T19:02:33,,,gateway,audit→glm-5.3-flash,Y,39.5,8714,1926,
+2026-12-20T19:02:36,,,antigravity_cli,Gemini 4 Neon (High),N,3.1,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:02:38,,,antigravity_cli,Gemini 4 Carbon (High),N,2.0,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:02:40,,,antigravity_cli,Gemini 4 Hydrogen (High),N,2.3,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:02:52,,,gateway,audit→glm-5.3-flash,Y,11.8,9626,868,
+2026-12-20T19:02:54,,,antigravity_cli,Gemini 4 Neon (High),N,2.1,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:02:57,,,antigravity_cli,Gemini 4 Carbon (High),N,2.4,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:02:58,,,antigravity_cli,Gemini 4 Hydrogen (High),N,1.7,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:03:33,,,gateway,audit→glm-5.3-flash,Y,34.7,9616,963,
+2026-12-20T19:03:35,,,antigravity_cli,Gemini 4 Carbon (High),N,2.3,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:03:37,,,antigravity_cli,Gemini 4 Neon (High),N,2.0,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:03:39,,,antigravity_cli,Gemini 4 Hydrogen (High),N,1.8,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:03:55,,,gateway,audit→glm-5.3-flash,Y,16.3,8784,869,
+2026-12-20T19:03:58,,,antigravity_cli,Gemini 4 Carbon (High),N,2.3,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:03:59,,,antigravity_cli,Gemini 4 Neon (High),N,1.7,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:04:02,,,antigravity_cli,Gemini 4 Hydrogen (High),N,2.2,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:04:08,,,gateway,audit→glm-5.3-flash,Y,6.0,9612,509,
+2026-12-20T19:04:09,,,antigravity_cli,Gemini 4 Carbon (High),N,1.6,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Carbon (High)"" --effort """"): model Gemini 4 Carbon (High) is not recognized as a known model or cu"
+2026-12-20T19:04:11,,,antigravity_cli,Gemini 4 Neon (High),N,1.8,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Neon (High)"" --effort """"): model Gemini 4 Neon (High) is not recognized as a known model or custom"
+2026-12-20T19:04:13,,,antigravity_cli,Gemini 4 Hydrogen (High),N,1.7,,,"agy exit=1: error: invalid model selection (--model ""Gemini 4 Hydrogen (High)"" --effort """"): model Gemini 4 Hydrogen (High) is not recognized as a known model o"
+2026-12-20T19:04:19,,,gateway,audit→glm-5.3-flash,Y,6.0,9320,494,
