@@ -148,8 +148,8 @@ def good_market():
                       "examples": ["https://substack.com/@b/note/c-81"],
                       "facts_used": [{"key": "market.rel_median.chars_121_250", "value": 1.33}]}],
         "proposals": [{
-            "id": "M1", "title": "每週兩則短 Note", "why": "短而分段的 Note 表現比較好，是作者平常的 1.33 倍",
-            "change": "每週貼兩則 121–250 字、分三段以上的 Note", "family": "notes", "metric": "note_likes",
+            "id": "M1", "title": "標題改成讀者的問題", "why": "短而分段的寫法表現比較好，是作者平常的 1.33 倍",
+            "change": "週一、週四的標題改成讀者心裡會問的那個問題", "family": "posts", "metric": "comments",
             "rule": {"type": "vs_baseline", "min_lift_pct": 20}, "length": 4, "owner": "hsin",
             "hsin_minutes_per_week": 4, "facts_used": [{"key": "market.note.81.rel", "value": 1.33}]}],
     }

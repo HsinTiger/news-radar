@@ -17,6 +17,13 @@ def _post(i, d, opened, sent=150, **kw):
     return p
 
 
+
+@pytest.fixture(autouse=True)
+def _notes_policy_off(monkeypatch):
+    """這個檔案測會議流程（併同類、排隊、decide），夾具沿用 Notes 類提案。
+    「Notes 已停、不准提 Notes 類實驗」的政策另外在 test_growth_market_posts.py 測（2026-12-21）。"""
+    monkeypatch.setattr(meeting.audit, "STOPPED_FAMILIES", {}, raising=False)
+
 def raw_fixture():
     posts = [_post(i + 1, f"2026-11-{1 + 3 * i:02d}", 30 + (i % 3)) for i in range(10)]
     posts.append(_post(60, "2026-12-10", 28))

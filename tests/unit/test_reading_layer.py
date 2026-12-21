@@ -267,10 +267,33 @@ def test_prefix_and_colon_keep_numbers_intact():
 # ── 標題台交件、compose 接線 ──────────────────────────────────────────────
 
 
-def test_headline_desk_asks_for_route_and_missing_bold():
+def test_headline_desk_skips_route_and_bold_when_switched_off(monkeypatch):
+    """正式設定（2026-12-21 主編選「拿掉」）：不叫模型寫路線圖、不挑粗體句。"""
     import json
 
     from substack_radar import headline_desk
+
+    monkeypatch.setenv("SUBSTACK_ROUTE_MAP", "0")
+    seen = {}
+
+    def chat(prompt):
+        seen["prompt"] = prompt
+        return json.dumps({"titles": [], "best": 1, "key_points": []}, ensure_ascii=False)
+
+    headline_desk.polish(title="t", subtitle="", body=BODY, column="Hsin選觀點", chat=chat)
+    assert "這篇不放路線圖、不補粗體" in seen["prompt"]
+    assert "這篇有 3 個小標，就寫 3 行" not in seen["prompt"]
+    assert "第 2 節、第 3 節" not in seen["prompt"]
+
+
+def test_headline_desk_asks_for_route_and_missing_bold(monkeypatch):
+    import json
+
+    from substack_radar import headline_desk
+
+    # 2026-12-21 正式 .env 設了 SUBSTACK_ROUTE_MAP=0；litellm 一被 import 就會把整份 .env 讀進環境變數，
+    # 所以這支測「開著的時候」要自己釘住，不能靠預設值。
+    monkeypatch.setenv("SUBSTACK_ROUTE_MAP", "1")
 
     seen = {}
 

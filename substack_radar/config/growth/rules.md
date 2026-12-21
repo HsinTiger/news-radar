@@ -18,12 +18,12 @@
   "title": "≤24 字",
   "why": "為什麼（≤120 字，引用數字）",
   "change": "具體改什麼（≤120 字，工程師照做就好）",
-  "family": "posts | notes | growth",
-  "metric": "posts：opened/comments/likes/restacks/subscribes；notes：note_likes/note_replies/note_restacks；growth：loyal/week/total",
+  "family": "posts | growth",       // notes 類 2026-12-20 起停了，稽核會擋
+  "metric": "posts：opened/comments/likes/restacks/subscribes；growth：loyal/week/total",
   "rule": {"type": "vs_baseline", "min_lift_pct": 15} 或 {"type": "count_at_least", "count": 2} 或 {"type": "point_increase", "min_increase": 3},
-  "length": 4,                      // posts／notes：等幾篇／幾則（3–8）；growth：等幾週（2–8）
+  "length": 4,                      // posts：等幾篇（3–8）；growth：等幾週（2–8）
   "owner": "system 或 hsin",
   "hsin_minutes_per_week": 0,       // 0–15
   "facts_used": [{"key": "posts.opened_median_last8", "value": 29.5}]
 }
-growth 類只能用 point_increase；posts／notes 類用 vs_baseline 或 count_at_least。
+growth 類只能用 point_increase；posts 類用 vs_baseline 或 count_at_least。

@@ -16,6 +16,7 @@ RULES = {
     "notes": {"vs_baseline", "count_at_least"},
     "growth": {"point_increase"},
 }
+STOPPED_FAMILIES = {"notes": "Notes 已停（2026-12-20 主編決定：Notes 由系統自動發，每日一題改成訊號源）"}
 RED_LINES_CJK = [
     "代發",
     "自動貼",
@@ -270,6 +271,8 @@ def _check_proposal(
     family_ok = isinstance(family, str) and family in METRICS
     if not family_ok:
         issues.append(f"[格式] proposal.family 不合法：{family}")
+    if isinstance(family, str) and family in STOPPED_FAMILIES:
+        issues.append(f"[範圍] {STOPPED_FAMILIES[family]}，不提這類實驗")
 
     metric = prop.get("metric")
     if family_ok:
@@ -367,6 +370,7 @@ def check(
         )
         _check_red_lines(report.get("diagnosis"), issues)
     elif role == "market":
+        has_long_form_urls = any("/p/" in u for u in snap_urls)
         insights = report.get("insights")
         if not isinstance(insights, list):
             issues.append("[格式] insights 必須是清單")
@@ -391,6 +395,8 @@ def check(
                             issues.append("[格式] insight.examples 項目必須是字串")
                         elif not ex.startswith(("http://", "https://")) or ex in ("http://", "https://"):
                             issues.append(f"[連結] 不是有效的連結：{ex}")
+                        elif has_long_form_urls and "/p/" not in ex:
+                            issues.append(f"[範圍] 市場觀察的例子要用長文連結（網址有 /p/）：{ex}")
                 ins_facts = _check_facts_used_format(
                     ins.get("facts_used"), "insight.facts_used", 0, 6, issues
                 )
