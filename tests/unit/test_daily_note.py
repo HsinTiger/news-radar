@@ -179,3 +179,19 @@ def test_launchd_plist_runs_daily_1230():
     assert cal["Hour"] == 12 and cal["Minute"] == 30
     assert d["ProgramArguments"][-1].endswith("scripts/news_radar_daily_note.sh")
     assert "substack_radar.daily_note" in (root / "scripts" / "news_radar_daily_note.sh").read_text()
+
+
+def test_money_numbers_beat_plain_counts():
+    hs = [{"title": "輝達面臨2份股東提案", "url": "a", "source": "s"},
+          {"title": "記憶體價格季漲15%", "url": "b", "source": "s"}]
+    assert dn.pick_topic(hs, [])["headline"]["url"] == "b"
+
+
+def test_low_value_headline_is_not_worth_a_note():
+    assert dn.pick_topic([{"title": "輝達面臨2份股東提案", "url": "a", "source": "s"}], []) is None
+
+
+def test_advertorial_headlines_are_skipped():
+    hs = [{"title": "【廣編】某銀行定存年利率3%", "url": "ad", "source": "ETtoday 即時"},
+          {"title": "油價下週漲0.3元", "url": "ok", "source": "s"}]
+    assert dn.pick_topic(hs, [])["headline"]["url"] == "ok"

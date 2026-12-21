@@ -22,6 +22,10 @@ LIVE_ENV = "DAILY_NOTE_LIVE"
 MIN_CHARS, MAX_CHARS = 121, 250      # 去掉所有空白後的字數
 MIN_PARAS, MAX_PARAS = 3, 6          # 用換行切、去掉空行後的段數
 RECENT_DAYS = 14
+MIN_SCORE = 5   # 2026-12-22：至少要有跟荷包有關的數字，或對上經歷庫／專欄關鍵詞，不然當天不發
+# 新聞庫沒有「中央社 財經」（2026-12-22 查），補上有在更新、會出現錢和物價的台
+EXTRA_FEEDS = ("ETtoday 即時", "金管會 新聞稿", "行政院 消費警訊")
+_AD_RE = re.compile(r"廣編|廣告|業配|贊助|置入|特企|PR稿")
 COLUMN_WORDS = {
     "吹牛免稅": [
         "台股", "房貸", "利率", "ETF", "升息", "降息",
@@ -40,6 +44,8 @@ _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
 _URL_OR_TAG_RE = re.compile(r"http|www\.|[#＃@＠]", re.IGNORECASE)
 _AI_COLLEAGUE_RE = re.compile(r"AI\s*同事", re.IGNORECASE)
 _DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# 2026-12-22 試跑挑到「2 份提案」：跟荷包有關的數字（金額、百分比、點數、倍數）才加分
+_MONEY_NUM_RE = re.compile(r"\d+(?:[.,]\d+)*\s*(?:美元|台幣|元|萬|億|兆|%|％|點|倍|成)")
 
 
 def load_experiences(md_text: str) -> list[dict]:
@@ -116,6 +122,8 @@ def pick_topic(
             continue
         if not _ZH_RE.search(title) or not _DIGIT_RE.search(title):
             continue
+        if _AD_RE.search(title):        # 2026-12-22 試跑挑到【廣編】：業配廣告一律不寫
+            continue
 
         title_low = title.lower()
         best_exp: dict | None = None
@@ -128,7 +136,10 @@ def pick_topic(
                 best_exp = exp
 
         pref_hits = sum(1 for w in pref if w.lower() in title_low)
-        score = 2 + 3 * best_exp_hits + pref_hits
+        money = 3 if _MONEY_NUM_RE.search(title.translate(_FULLWIDTH_TRANS)) else 0
+        score = 2 + money + 3 * best_exp_hits + pref_hits
+        if score < MIN_SCORE:
+            continue
         if score > best_score:
             best_score = score
             best = {"headline": h, "experience": best_exp, "score": score}
@@ -296,7 +307,7 @@ def already_posted(day: date, rows) -> bool:
     return any(isinstance(r, dict) and _row_date_iso(r) == iso for r in (rows or ()))
 
 
-def recent_headlines(hours: int = 24, limit: int = 80, *, db_path=None) -> list[dict]:
+def recent_headlines(hours: int = 24, limit: int = 400, *, db_path=None) -> list[dict]:
     """從新聞庫撈最近 hours 小時、NEWS_FEEDS 裡的新聞標題（不做文章關鍵詞過濾）。"""
     from substack_radar.compose import NEWS_DB_PATH
     from substack_radar.notes_desk import NEWS_FEEDS
@@ -304,14 +315,15 @@ def recent_headlines(hours: int = 24, limit: int = 80, *, db_path=None) -> list[
     try:
         conn = sqlite3.connect(str(db_path or NEWS_DB_PATH))
         try:
-            marks = ",".join("?" * len(NEWS_FEEDS))
+            feeds = tuple(NEWS_FEEDS) + EXTRA_FEEDS
+            marks = ",".join("?" * len(feeds))
             rows = conn.execute(
                 f"SELECT title, url, feed_name FROM news_items "
                 f"WHERE feed_name IN ({marks}) "
                 f"AND published_at >= datetime('now', '-{int(hours)} hours') "
                 f"AND source_type != 'video' "
                 f"ORDER BY published_at DESC LIMIT ?",
-                (*NEWS_FEEDS, int(limit)),
+                (*feeds, int(limit)),
             ).fetchall()
         finally:
             conn.close()
