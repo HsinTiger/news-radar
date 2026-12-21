@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  News Radar · 每日時事 Note LaunchAgent（WO-13）
+  ================================================================
+  每天 12:30 執行 substack_radar.daily_note：
+    - 從新聞庫挑有數字、讀者碰得到的時事
+    - 搭配經歷庫交給模型寫成 Substack Note，程式把關後貼出
+    - DAILY_NOTE_LIVE=1 才真的貼，否則只存檔（dry run）
+
+  安裝：
+    chmod +x scripts/news_radar_daily_note.sh
+    sed "s|HOME_DIR|$HOME|g" scripts/com.hsin.news-radar.daily-note.plist \
+        > ~/Library/LaunchAgents/com.hsin.news-radar.daily-note.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsin.news-radar.daily-note.plist
+
+  停用：
+    launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.hsin.news-radar.daily-note.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.hsin.news-radar.daily-note</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>12</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>HOME_DIR/news_radar/scripts/news_radar_daily_note.sh</string>
+    </array>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/news-radar-daily-note.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/news-radar-daily-note.err.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <key>KeepAlive</key>
+    <false/>
+</dict>
+</plist>
