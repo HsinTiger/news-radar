@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 TITLE_MAX = 18
@@ -74,8 +75,8 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 
 【四】重寫小標。這篇目前的小標依序是：
 {subheads}
-把它們抄下來連著讀，要像一條論證：主張 → 讀者心裡的「可是」→ 所以呢。每個小標用平實的一句話說出那一節的結論，
-或那一節要回答的問題（大約三分之一是問句）。像報告章節的（「某某這條線」「綜合起來看」「最強反方」「我的判斷」
+把它們抄下來連著讀，要像一條路：每個小標是讀者讀到這裡會問的下一個問題，或那一節要一起看的事，
+問句、直述句都可以，不必在小標就下結論（2026-12-21 主編：文章要順，不要像報告）。像報告章節的（「某某這條線」「綜合起來看」「最強反方」「我的判斷」
 「查不到的部分」「接下來盯哪些訊號」）就改掉。
 - 數量與順序不變（第 n 個對第 n 段），每個 8–20 個字，不要冒號。
 - 不要每個都用「X，Y」同一種句型；不要用「那」「所以」開頭硬接上一個，也不要太口語（「扯得上嗎」）。
@@ -259,9 +260,12 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
 
         heads = [h for _, h in _SUBHEAD.findall(body or "")]
         listed = "\n".join(f"{i}. {h}" for i, h in enumerate(heads, 1)) or "（沒有小標）"
-        raw = chat(_PROMPT.format(column=column or "—", title=title, subtitle=subtitle or "",
-                                  subheads=listed, route_n=len(heads), bold_gaps=_bold_gap_request(body),
-                                  body=(body or "")[:14000]))
+        prompt = _PROMPT.format(column=column or "—", title=title, subtitle=subtitle or "",
+                                subheads=listed, route_n=len(heads), bold_gaps=_bold_gap_request(body),
+                                body=(body or "")[:14000])
+        if os.getenv("SUBSTACK_ROUTE_MAP", "1") != "1":
+            prompt = _drop_reading_layer(prompt)
+        raw = chat(prompt)
         data = json.loads(_extract_json_blob(raw) or "{}")
     except Exception as exc:
         print(f"[HeadlineDesk] ⚠️ 標題台失敗，保留原標題、不放重點：{str(exc)[:100]}")
@@ -327,6 +331,14 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
     return {"title": chosen, "key_points": points, "note": note, "body": new_body, "subheads_changed": n_heads,
             "title_arm": (style_of(chosen) if chosen else style), "title_style": title_style(chosen) if chosen else None,
             "subtitle": new_sub, "route": data.get("route") or [], "bold": data.get("bold") or {}}
+
+
+def _drop_reading_layer(prompt: str) -> str:
+    """路線圖＋粗體關掉時（.env SUBSTACK_ROUTE_MAP=0），不再叫模型寫路線圖、挑粗體句：省字，也不會放進文章。"""
+    a, b = prompt.find("【六】"), prompt.find("只輸出 JSON")
+    if a < 0 or b < a:
+        return prompt
+    return prompt[:a] + "【六】【七】這篇不放路線圖、不補粗體：route 回空陣列，bold 回空物件。\n\n" + prompt[b:]
 
 
 def _bold_gap_request(body: str) -> str:

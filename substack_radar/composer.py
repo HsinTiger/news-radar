@@ -468,7 +468,7 @@ MANNY_SKILLS_DIR = CONFIG_DIR / "manny_skills"
 # 先重建思考路徑（加法）→ 再清手癖（減法）→ 最後下標題。
 # 2026-11-20：拿掉 counter-case-construction。它是給 thesis card 用的規格（「〔名字〕：條件→機制→觀測指標」），
 # 寫手照抄進正文，文章讀起來像稽核報告（「我把這條反方寫成可以觸發的版本，觀測指標是…」）。
-# 反方怎麼寫改由 editorial_voice.md 的「每一步先說出那句可是」負責：長在每一節裡，不是文末一個規格塊。
+# 反方怎麼寫改由 editorial_voice.md 負責：自然長在敘述裡（2026-12-21 起不再要求每一步先說「可是」），不是文末一個規格塊。
 MANNY_ALWAYS = ("human-editorial-layer.md", "sentence-clarity.md",
                 "de-ai-prose.md", "title-engine.md", "chief-editor.md")
 # 用 brief_path 檔名而非 profile.name 當 key：COMPANY_PROFILE.name 是 "weekly"
@@ -1306,11 +1306,11 @@ def _build_research_brief_prompt(
 _ARTICLE_FORM_CONTRACTS = {
     "investigation": (
         "調查型：從讀者會注意到的異常開場 → 說出要查的問題 → 一步步把證據鏈接起來，"
-        "每一步先說出讀者會反問的「可是」 → 衝突的證據寫成故事裡的轉折 → 給出有條件的判斷。"
+        "上一段留下的疑問就是下一段要回答的事 → 衝突的證據寫成故事裡的轉折 → 最後一兩節給出我的判斷和它成立的條件。"
     ),
     "argument": (
-        "論證型：讀者的問題 → 主來源最強的主張（他是誰、為何這樣想）→ 我的論點與理由（機制＋情境）→ "
-        "可是（最有力的反方，用證據回答）→ 修正後的判斷與它成立的條件 → 一把讀者帶得走的尺。"
+        "論證型：讀者的問題 → 主來源最強的主張（他是誰、為何這樣想）→ 把機制講清楚（配一個比方或情境）→ "
+        "它跟其他證據或利益對不上的地方（自然寫進敘述）→ 最後一兩節是我的判斷與它成立的條件。"
     ),
     "self_growth": (
         "自我成長型：從讀者自己會卡住的處境開場 → 拆出背後機制 → "
@@ -1380,8 +1380,13 @@ def _build_deep_writer_prompt(
         "=== 作者聲音 ===\n"
         "以第一人稱「我」書寫自己已消化後的理解、推理與判斷，"
         "像一個真正經營個人部落格的作者。不得虛構親身經驗、採訪、見聞或情緒。"
-        "讓讀者看見你怎麼想到這裡：每往前推一步，先替讀者說出那句「可是……」，再用故事或證據回答，答完可以承認還剩什麼說不通；"
-        "關鍵的一步配一個故事或例子：優先用素材裡真實的人和事，其次是上面說的類比故事；都沒有才用「例如」帶出一個讀者認得的情境，不寫成真實發生過的事；"
+        "整篇是一條線：只回答一個問題，上一段留下的疑問就是下一段要回答的事，段落用因果接（所以、這也表示、然而、問題是）。"
+        "前面幾節先把事情和背景講清楚，我的看法集中在最後一兩節；讀者跟著看完來龍去脈，才聽到我怎麼想。"
+        "抽象的機制先用一個讀者生活裡的比方，或素材裡一個具體的小畫面講清楚，再接回主角：優先用素材裡真實的人和事，其次是上面說的類比故事；"
+        "都沒有才用「例如」帶出一個讀者認得的情境，不寫成真實發生過的事；類比一篇最多一個，不貼切就不用。"
+        "新聞裡的事實直接講事實和當事人（「經濟部隔天證實……」），不用說是哪家媒體報的，來源清單由系統放在文末；"
+        "引用某個人的判斷才點名那個人，第一次說清楚他是誰、在什麼場合說的，之後用「他說」；不寫「據某某報導」「某某報導指出」，正文不放網域名。"
+        "正文不用粗體，不用段首「可是，」「假設你是……」「我目前傾向認為……」這類固定句型。"
         "不確定的地方用條件句說（「如果……就……」），不要寫「我查不到」「這是我的推論」「沒有第三方核對」。\n\n"
         "=== 降低認知負擔 ===\n"
         "5–10 個來源是作者的研究投入，不是要全數塞進正文。"
@@ -1409,7 +1414,7 @@ def _build_deep_writer_prompt(
         "標題：公司／資產分析把公司名寫進一句自然的話裡（例「百事可樂賣得越少，賺得越多」），不用冒號"
         "——Substack 的 email 主旨就是標題，"
         "讀者在收件匣要一眼看出這篇在講誰。其餘題材維持 ≤15 字、不用冒號。"
-        "結尾不收成重點、不列建議、不叫讀者帶走什麼：回到開頭那個人或故事，或停在一個你自己也還在想的問題上，說出你現在傾向哪邊、什麼會讓你改變；"
+        "結尾不收成重點、不列建議、不叫讀者帶走什麼：停在這件事最根本的那個矛盾，或回到開頭那個人或故事，用自己的話說你現在怎麼看；"
         "最後問讀者一個只有這篇問得出來、他用自己的經驗就能回答的問題，請他直接回信或留言跟你說（2026-12-11 主編：每篇都邀讀者回應）；"
         "不要「你怎麼看」「歡迎留言」這種空問題，也不要用「接下來盯三個訊號」收尾。"
         "不輸出製程、生圖 prompt、來源清單、footer 或訂閱 CTA。\n\n"
@@ -1733,16 +1738,18 @@ async def compose_substack_article(
         prompt = f"{prompt}\n\n{story_brief}"
 
     backends = _resolve_backends()
-    result = await call_for_json(
-        system=system,
-        prompt=prompt,
-        response_model=SubstackDraft,
-        temperature=temperature,
-        timeout_s=1800,  # Podcast 最長 6500 字；保留本機 CLI 排隊與 retry 餘裕。
-        backends=backends,
-        # 2026-05-30: 關掉 agentic 上網，逼 composer 只用預抓素材（token-free 改版）。
-        disallowed_tools=("WebSearch", "WebFetch"),
-    )
+    from src import gemini_web
+    with gemini_web.off_for_drafts():   # 2026-12-21：網頁版寫正文只寫一半長，正文交給 agy
+        result = await call_for_json(
+            system=system,
+            prompt=prompt,
+            response_model=SubstackDraft,
+            temperature=temperature,
+            timeout_s=1800,  # Podcast 最長 6500 字；保留本機 CLI 排隊與 retry 餘裕。
+            backends=backends,
+            # 2026-05-30: 關掉 agentic 上網，逼 composer 只用預抓素材（token-free 改版）。
+            disallowed_tools=("WebSearch", "WebFetch"),
+        )
 
     _record_usage(result, stage="final-writer")
 

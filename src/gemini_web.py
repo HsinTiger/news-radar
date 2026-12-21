@@ -65,6 +65,19 @@ def off():
         _OFF.reset(token)
 
 
+@contextmanager
+def off_for_drafts():
+    """正文初稿和整篇重寫不走網頁版，直接交給 agy。
+    2026-12-21 實測（同一份調研、同一套規則，各寫一次）：網頁版只寫 1,350–1,700 字（規定 2,000 起），
+    agy Gemini Neon (High) 寫 2,800–3,000 字。主編的原則是「網頁版真的不行再用 agy」，正文這一步就是不行。
+    標題台、調研摘要、故事組這些短的照樣先走網頁版。要讓正文也走網頁版：.env GEMINI_WEB_DRAFT=1。"""
+    if os.getenv("GEMINI_WEB_DRAFT", "0") == "1":
+        yield
+        return
+    with off():
+        yield
+
+
 # ---------- 開關與暫停 ----------
 
 def enabled() -> bool:

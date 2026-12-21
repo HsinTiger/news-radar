@@ -1303,8 +1303,8 @@ def _run_review_loop_ledger(article_md: str, *, fact_block: str, eval_kwargs: di
         prompt = _REWRITE_PROMPT.format(attempt=rewrites + 1, feedback=_feedback(violations, merged),
                                         facts=pack, article=current)
         try:
-            from src import run_log
-            with run_log.stage(f"退稿重寫#{rewrites + 1}"):
+            from src import gemini_web, run_log
+            with run_log.stage(f"退稿重寫#{rewrites + 1}"), gemini_web.off_for_drafts():   # 整篇重寫跟初稿一樣交給 agy
                 raw, who = run_writer_text(prompt, AUDIT_TIMEOUT_S)
         except Exception as exc:
             print(f"[Review] ⚠️ 寫手重寫失敗（{str(exc)[:120]}）；保留目前版本")
@@ -1408,8 +1408,8 @@ def _run_review_loop_legacy(article_md: str, *, fact_block: str, auditor: str, e
         prompt = _REWRITE_PROMPT.format(attempt=attempt + 1, feedback=_feedback(violations, items),
                                         facts=pack, article=current)
         try:
-            from src import run_log
-            with run_log.stage(f"退稿重寫#{attempt + 1}"):
+            from src import gemini_web, run_log
+            with run_log.stage(f"退稿重寫#{attempt + 1}"), gemini_web.off_for_drafts():   # 整篇重寫跟初稿一樣交給 agy
                 raw, who = run_writer_text(prompt, AUDIT_TIMEOUT_S)
         except Exception as exc:
             print(f"[Review] ⚠️ 寫手重寫失敗（{str(exc)[:120]}）；保留目前版本")

@@ -25,7 +25,10 @@ def test_every_column_gets_the_thinking_habits_and_no_benchmark_name(monkeypatch
     for mode, column in (("podcast", None), ("podcast", "ai"), ("company", None), ("morning", "hsin")):
         system = _system(mode, monkeypatch, column)
         assert "曼報" not in system and "Manny" not in system, (mode, column)
-        assert "那句「可是……」" in system and "讀者心裡那個問題" in system
+        assert "讀者心裡那個問題" in system
+        # 2026-12-21 主編：「很不順，沒有人手寫稿的感覺」→ 一條線講到底；不再叫寫手每一步先說「可是」、每節一句粗體
+        assert "一條線講到底" in system and "正文不用粗體" in system
+        assert "先替讀者說出那句「可是……」" not in system and "每一節都有一句粗體" not in system
         # 2026-12-10 主編：陪伴感與思考的摩擦力取代「結尾交出一把尺」
         assert "思考的摩擦力" in system and "不急著下結論" in system and "一把尺" not in system
         # 這兩句會讓寫手在正文記帳，已經拿掉
@@ -134,7 +137,9 @@ def test_copied_example_formula_and_show_metadata_are_flagged():
 def test_voice_examples_warn_against_copying():
     from pathlib import Path
     voice = (Path(composer.CONFIG_DIR) / "editorial_voice.md").read_text(encoding="utf-8")
-    assert "不要照抄句子或句型" in voice
+    # 2026-12-21 示範開場／示範往返拿掉了（寫手照著硬塞研究類比）；之後再放示範段，一定要附「不要照抄」
+    if "示範" in voice:
+        assert "不要照抄句子或句型" in voice
     assert "先問兩件事：誰得先付錢" not in voice      # 被照抄過的那句例句已換掉
 
 

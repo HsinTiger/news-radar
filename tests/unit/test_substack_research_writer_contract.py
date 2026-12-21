@@ -131,7 +131,7 @@ def test_final_writer_prompt_has_a_real_argument_shape_and_low_cognitive_load(
     assert "一節只推進一個子問題" in prompt
     assert {
         "investigation": "證據鏈",
-        "argument": "論點與理由",
+        "argument": "把機制講清楚",
         "self_growth": "可實驗的行動",
     }[article_form] in prompt
     assert "這段原始逐字稿不應" not in prompt

@@ -437,3 +437,66 @@ def test_failed_chain_after_web_only_is_logged_once_as_web(monkeypatch):
     r, calls = _fake_chain(monkeypatch, [NEON], dead={"gemini"})
     assert r.data is None and calls == [(NEON, True, True)]
     assert _calls() == [("antigravity_cli", "N")]
+
+
+# ---------- 2026-12-21：正文初稿和整篇重寫交給 agy ----------
+# 實測同一份調研、同一套規則：網頁版只寫 1,350–1,700 字（規定 2,000 起），agy 寫 2,800–3,000 字。
+
+def test_drafts_skip_web_unless_switched_on(monkeypatch):
+    monkeypatch.delenv("GEMINI_WEB_DRAFT", raising=False)
+    with gw.off_for_drafts():
+        assert gw._OFF.get() is True
+    assert gw._OFF.get() is False                      # 出了這段，標題台、調研摘要照樣先走網頁版
+    monkeypatch.setenv("GEMINI_WEB_DRAFT", "1")
+    with gw.off_for_drafts():
+        assert gw._OFF.get() is False
+
+
+def test_final_writer_call_runs_with_web_off(monkeypatch):
+    from substack_radar import composer
+    from tests.unit.test_substack_research_writer_contract import _brief, _sources
+
+    seen = {}
+
+    async def fake_call_for_json(**kw):
+        seen["off"] = gw._OFF.get()
+        seen["model"] = kw.get("response_model")
+        return types.SimpleNamespace(data=None, raw_error="測試", provider="x", model="x", usage=None)
+
+    monkeypatch.delenv("GEMINI_WEB_DRAFT", raising=False)
+    monkeypatch.delenv("SUBSTACK_COLUMN", raising=False)
+    monkeypatch.setattr(composer, "call_for_json", fake_call_for_json)
+    monkeypatch.setattr(composer, "_record_usage", lambda *a, **k: None)
+    out = asyncio.run(composer.compose_substack_article(
+        title="t", content="c", mode="podcast", topic_category="ai_model",
+        research_brief=_brief(), research_sources=_sources()))
+    assert out is None and seen["off"] is True and seen["model"] is composer.SubstackDraft
+
+
+def test_whole_article_rewrite_runs_with_web_off(monkeypatch):
+    from substack_radar import quality_loop as q
+
+    monkeypatch.setenv("SUBSTACK_REVIEW_MODE", "legacy")
+    monkeypatch.delenv("GEMINI_WEB_DRAFT", raising=False)
+    v = q.Violation(kind="E1 具名來源不在取材清單", detail="x", fix_hint="")
+    gates = [[v], []]
+    monkeypatch.setattr(q, "evaluate", lambda article, **k: gates.pop(0) if gates else [])
+    monkeypatch.setattr(q, "_run_agy", lambda prompt, model, t: '{"items": []}')
+    seen = []
+
+    def writer(prompt, t):
+        seen.append(gw._OFF.get())
+        return "<<<ARTICLE>>>\n# t\n\n" + "改好" * 300 + "\n<<<END>>>", "測試寫手"
+
+    monkeypatch.setattr(q, "run_writer_text", writer)
+    q.run_review_loop("# t\n\n" + "內文" * 300, fact_block="", auditor="a", eval_kwargs={})
+    assert seen == [True]
+
+
+def test_every_rewrite_stage_in_the_review_loops_is_wrapped():
+    """對帳式迴圈的整篇重寫很難用假資料觸發，用原始碼守住：每個「退稿重寫」都包在 off_for_drafts 裡。"""
+    import inspect
+    from substack_radar import quality_loop as q
+
+    lines = [ln for ln in inspect.getsource(q).splitlines() if 'run_log.stage(f"退稿重寫#' in ln]
+    assert len(lines) == 2 and all("gemini_web.off_for_drafts()" in ln for ln in lines)

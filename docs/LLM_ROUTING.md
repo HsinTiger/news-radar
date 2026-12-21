@@ -1,6 +1,6 @@
 # LLM 模型調用順序（Model Routing）
 
-**最後更新：2026-07-29**（2026-12-21 補：§0.5 Gemini 網頁版排在 agy 前面；其餘段落有些已過時，以程式碼為準）
+**最後更新：2026-07-29**（2026-12-21 補：§0.5 Gemini 網頁版排在 agy 前面，但正文初稿與整篇重寫走 agy；其餘段落有些已過時，以程式碼為準）
 
 這份文件是 `src/llm_brain.py` + `substack_radar/composer.py` 實際行為的地圖。
 所有順序都以程式碼為準，不是規劃書 —— 改了程式要回來改這裡。
@@ -29,6 +29,10 @@
     agy 的 Gemini 已知沒額度時只試網頁版、不再叫 agy。紀錄 provider 記成 `gemini_web`。
   - 小修／重寫／稽核 `substack_radar/quality_loop.py:_run_agy_once`。
 - 週會兩位鬼才不走網頁版（要兩個不同模型，網頁版只有 Neon）：`gemini_web.off()`。
+- **正文初稿和整篇重寫不走網頁版，直接 agy**（同一天下午改）：`gemini_web.off_for_drafts()`，包在
+  `composer.compose_substack_article` 的寫手呼叫和 `quality_loop` 兩個「退稿重寫」外面。
+  實測同一份調研、同一套規則：網頁版只寫 1,350–1,700 字（規定 2,000 起），agy Gemini Neon (High) 寫 2,800–3,000 字。
+  標題台、調研摘要、故事組、小修這些短的照樣先走網頁版。要讓正文也走網頁版：`.env` 設 `GEMINI_WEB_DRAFT=1`。
 - 「全天候貼心協助 · 氦」遇 2.9 萬字題目會回「我只是個語言模型」；Carbon 要 Ultra。所以一律 Neon（`GEMINI_WEB_MODE` 可改）。
 - 碰到登入頁、「證明你是人類」→ 暫停 12 小時；額度上限 → 5 小時；同一行程連錯兩次 → 1 小時。暫停期間直接走 agy。
   暫停記號：`~/Library/Application Support/news-radar/gemini_web_pause.json`（刪掉就解除）。
