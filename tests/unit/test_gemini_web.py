@@ -695,3 +695,31 @@ def test_a_windowless_chrome_is_restarted_once(monkeypatch):
     with pytest.raises(RuntimeError, match="ECONNREFUSED"):
         gw._connect(SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=refused)))
     assert log == []
+
+
+FB_FORMAT = "只照這個格式：\n<<<HOOK>>>\n（鉤子）\n<<<POINT>>>\n（重點）\n<<<FIGURE>>>\n（數字）\n<<<POST>>>\n（本文）\n<<<END>>>"
+
+
+def test_angle_bracket_markers_survive_the_web(monkeypatch):
+    """網頁版會把 <note> 和 <<<HOOK>>> 當成網頁語法吃掉；12-21 起 FB 版和投稿的 Note 因此全都「沒有照格式」。"""
+    from substack_radar.fb_follow import _extract
+    from substack_radar.noon_notes import parse_note
+    sent = []
+
+    def web(prompt, mode, wait_s):
+        sent.append(prompt)
+        assert "<" not in prompt.replace("<=", "")                       # 送進網頁的沒有角括號標記
+        return ("【【HOOK】】\n慢慢來／還來得及嗎？\n【【POINT】】\n起跑線不同\n【【FIGURE】】\n89%\n【【POST】】\n第一段。\n\n第二段。\n【【END】】" if "HOOK" in prompt
+                else "【【note】】\n今天很好。\n\n去散步。\n【【/note】】")
+    monkeypatch.setattr(gw, "_run", web)
+    monkeypatch.setattr(gw, "_guarded", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(gw, "wants", lambda model, prompt: True)
+    piece = _extract(gw.ask(FB_FORMAT, "Gemini Neon (High)"))
+    assert (piece.hook, piece.figure, piece.post) == ("慢慢來／還來得及嗎？", "89%", "第一段。\n\n第二段。")
+    assert parse_note(gw.ask("放在 <note> 和 </note> 之間", "Gemini Neon (High)")) == "今天很好。\n\n去散步。"
+
+
+def test_only_markers_from_the_prompt_are_restored():
+    safe, marks = gw.shield("a < b，5 <= 6，<note>，<<<ARTICLE>>>，List<int>")
+    assert safe == "a < b，5 <= 6，【【note】】，【【ARTICLE】】，List【【int】】" and marks["ARTICLE"] == "<<<ARTICLE>>>"
+    assert gw.unshield("【重點】【【ARTICLE】】內文【note】", marks) == "【重點】<<<ARTICLE>>>內文<note>" and gw.unshield("【【END】】", {}) == "【【END】】"

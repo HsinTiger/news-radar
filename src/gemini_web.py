@@ -149,11 +149,32 @@ def wants(model: str | None, prompt: str = "") -> bool:
 
 # ---------- 對外：問一題 ----------
 
+# 網頁版把角括號當成網頁語法吃掉：「<note>」整個不見、「<<<HOOK>>>」變成「<<>>」。12-21 網頁版排第一之後，
+# FB 版、投稿的 Note、文章和開頭重寫全都被判「沒有照格式」，掉到最後面的後備模型去寫（2026-12-23 主編問
+# 「FB 似乎一直過不了檢查」才查到）。送出前換成不會被吃的符號，收回來再換回去，呼叫端不用知道。
+_MARK = re.compile(r"<<<\s*(/?[A-Za-z_]+)\s*>>>|<(/?[a-z][a-z_]{1,20})>")
+
+
+def shield(prompt: str) -> tuple[str, dict[str, str]]:
+    names: dict[str, str] = {}
+
+    def swap(m):
+        key = m[1] or m[2]
+        names.setdefault(key, m[0])
+        return f"【【{key}】】"
+    return _MARK.sub(swap, prompt or ""), names
+
+
+def unshield(text: str, names: dict[str, str]) -> str:
+    return re.sub(r"【\s*【?\s*(/?[A-Za-z_]+)\s*】?\s*】", lambda m: names.get(m[1], m[0]), text or "") if names else text
+
+
 def ask(prompt: str, model: str | None, timeout_s: int | None = None) -> str:
     """問網頁版一題、回全文。不行就丟 GeminiWebUnavailable（呼叫端改走 agy）。"""
     if not wants(model, prompt):
         raise GeminiWebUnavailable("網頁版這次不接（關掉、暫停中、不是 Gemini 或題目太長）", "skip")
-    text = _guarded(_run, prompt, mode_for(model), max(60, min(int(timeout_s or WAIT_S), WAIT_S)))
+    safe, marks = shield(prompt)
+    text = unshield(_guarded(_run, safe, mode_for(model), max(60, min(int(timeout_s or WAIT_S), WAIT_S))), marks)
     need = _NEED.get()
     got = len(re.findall(r"[\u4e00-\u9fff]", text))
     if need and got < need:
