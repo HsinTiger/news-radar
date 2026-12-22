@@ -1,7 +1,7 @@
 """每天 07:30 自動發布一篇（2026-10-15）。守住：發哪一欄、拿乾淨 AI 痕跡、絕不重寄信。"""
 
 import json
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -204,6 +204,68 @@ def test_flagship_needs_editor_approval_and_is_never_resent(tmp_path, monkeypatc
     assert len([c for c in api.calls if c[0] == "publish"]) == 1
 
 
+THU, EVENING, MORNING = date(2026, 12, 31), datetime(2026, 12, 31, 17, 0), datetime(2026, 12, 31, 7, 30)
+
+
+def _replacement(tmp_path, monkeypatch, **entry):
+    monkeypatch.setattr(dp, "DRAFTS_DIR", tmp_path)
+    monkeypatch.setattr(dp, "LEDGER_PATH", tmp_path / "l.json")
+    monkeypatch.setattr(dp, "FLAGSHIP_PATH", tmp_path / "f.json")
+    monkeypatch.setattr(dp, "notify", lambda *a: None)
+    monkeypatch.setattr(dp, "refresh_reader_data", lambda: None)
+    notes = []
+    monkeypatch.setattr(dp, "publish_note", lambda cand, url: notes.append(url))
+    e = {"draft_id": "77", "folder": "2026-12-31/j", "title": "t｜Hsin選觀點", "approved": True, "replaces_regular": True, **entry}
+    (tmp_path / "f.json").write_text(json.dumps({THU.isoformat(): e}), encoding="utf-8")
+    return notes
+
+
+def test_replacement_waits_for_the_evening_then_sends_once(tmp_path, monkeypatch):
+    notes, api = _replacement(tmp_path, monkeypatch), _SendApi()
+    assert dp.publish_replacement(THU, api=api, now=MORNING) is True and api.calls == []     # 早上那輪：讓位但不發
+    assert dp.publish_replacement(THU, api=api, now=EVENING) is True
+    assert [c for c in api.calls if c[0] == "publish"] == [("publish", "77", True)] and notes == ["https://x/p/77"]
+    assert dp.publish_replacement(THU, api=api, now=EVENING) is True                          # 重跑不重寄、不重貼 Note
+    assert len([c for c in api.calls if c[0] == "publish"]) == 1 and len(notes) == 1
+
+
+def test_replacement_falls_back_when_draft_is_gone(tmp_path, monkeypatch):
+    _replacement(tmp_path, monkeypatch)
+    monkeypatch.setattr(dp, "still_on_substack", lambda api, cand: False)                     # 主編把草稿刪了＝不要發
+    api = _SendApi()
+    assert dp.publish_replacement(THU, api=api, now=EVENING) is False and api.calls == []
+
+
+def test_replacement_never_leads_to_two_mails(tmp_path, monkeypatch):
+    _replacement(tmp_path, monkeypatch)
+
+    def broken(api, cand, ledger, key, reason, *, email=True):
+        ledger[key] = {"draft_id": "77", "publish_attempted_at": "2026-12-31T17:00:00"}
+        dp._save_ledger(ledger)
+        raise RuntimeError("timeout")
+    monkeypatch.setattr(dp, "publish", broken)
+    assert dp.publish_replacement(THU, api=_SendApi(), now=EVENING) is True                   # 送出過但出錯：例行文章也不發
+    (tmp_path / "l.json").write_text(json.dumps({THU.isoformat(): {"publish_attempted_at": "x"}}), encoding="utf-8")
+    api = _SendApi()
+    assert dp.publish_replacement(THU, api=api, now=EVENING) is True and api.calls == []      # 例行文章送過：觀點文不再發
+
+
+def test_replacement_ignores_ordinary_and_unapproved_entries(tmp_path, monkeypatch):
+    _replacement(tmp_path, monkeypatch, replaces_regular=False)
+    assert dp.publish_replacement(THU, api=_SendApi(), now=EVENING) is False
+    _replacement(tmp_path, monkeypatch, approved=False)
+    assert dp.publish_replacement(THU, api=_SendApi(), now=EVENING) is False
+
+
+def test_main_does_not_send_flagship_after_regular_when_replacement_failed(tmp_path, monkeypatch):
+    _replacement(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(dp, "publish_replacement", lambda day, dry_run=False: False)
+    monkeypatch.setattr(dp, "run", lambda day, dry_run=False: sent.append("regular") or 0)
+    monkeypatch.setattr(dp, "publish_flagship", lambda day, dry_run=False: sent.append("flagship"))
+    assert dp.main(["--date", THU.isoformat()]) == 0 and sent == ["regular"]
+
+
 def test_auto_notes_can_be_switched_off(monkeypatch, capsys):
     monkeypatch.setenv("SUBSTACK_NOTES_AUTOPOST", "off")
     dp.publish_note(dp.Candidate(dp.DRAFTS_DIR / "nope", {}, dp.PODCAST, "h", "1", ""), "https://x")   # 不貼、不寄信、不叫模型
@@ -216,3 +278,18 @@ def test_routine_posts_move_to_the_evening_slot_from_dec_22():
     assert dp.send_arm(_d(2026, 12, 21)) == "morning"
     assert dp.send_arm(_d(2026, 12, 22)) == "evening"
     assert dp.send_arm(_d(2027, 1, 8)) == "evening"
+
+
+def test_retold_articles_can_be_retired(monkeypatch, capsys):
+    """2026-12-22 主編：不再把節目改寫成文章；沒有自己審題的稿就不發，也不碰 Substack。"""
+    told = []
+    monkeypatch.setattr(dp, "notify", lambda *a: told.append(a))
+    monkeypatch.setattr(dp, "slot_now", lambda now=None: "evening")
+    monkeypatch.setattr(dp, "_load_ledger", lambda: pytest.fail("不該走到例行文章"))
+    import dotenv
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("ESSAYS_ONLY", "1")
+    assert dp.regular_articles_on() is False and dp.run(THU) == 0
+    assert "已停用" in capsys.readouterr().out and len(told) == 1
+    monkeypatch.setenv("ESSAYS_ONLY", "0")
+    assert dp.regular_articles_on() is True

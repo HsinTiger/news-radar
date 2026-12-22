@@ -595,7 +595,7 @@ _AI_FILLER_WORDS = ["其實", "很清楚", "很簡單"]
 # 大陸用法 banned list — 2026-05-12 加入；2026-06-02 抽到 src/locale_tw.py 共用
 # （substack 與 meta 三平台同表）。命中時為 warning（非 hard reject）。
 # Human-readable mapping lives in config/substack_reference.md.
-from src.locale_tw import MAINLAND_TERMS as _MAINLAND_TERMS, to_traditional
+from src.locale_tw import MAINLAND_TERMS as _MAINLAND_TERMS, term_pattern as _term_pattern, to_traditional
 
 
 def autofix_traditional(draft: "SubstackDraft") -> List[str]:
@@ -629,30 +629,15 @@ def autofix_mainland_terms(draft: "SubstackDraft") -> List[str]:
 
     Mutates `draft` in place and returns a list of human-readable fix messages.
     """
-    import re as _re
-
     fixes: List[str] = []
     for found, repl, category in _MAINLAND_TERMS:
         if "／" in repl:
             continue  # ambiguous — leave for audit warning
-        # When the mainland term is a substring of its own fix (算法 ⊂ 演算法),
-        # a blind replace corrupts already-correct text (演算法 → 演演算法). Use a
-        # negative lookbehind on the repl prefix so only standalone uses are fixed.
-        pattern = None
-        if found in repl:
-            prefix = repl.split(found)[0]
-            if prefix:
-                pattern = _re.compile(f"(?<!{_re.escape(prefix)}){_re.escape(found)}")
+        pattern = _term_pattern(found, repl)      # 前後文規則跟 src/locale_tw.py 共用同一份
         for field in ("title", "subtitle", "body_markdown"):
-            val = getattr(draft, field)
-            if pattern is not None:
-                new_val, cnt = pattern.subn(repl, val)
-                if cnt:
-                    setattr(draft, field, new_val)
-                    fixes.append(f"[自動修正:{category}] {field}『{found}』×{cnt} → 『{repl}』")
-            elif found in val:
-                cnt = val.count(found)
-                setattr(draft, field, val.replace(found, repl))
+            new_val, cnt = pattern.subn(repl, getattr(draft, field) or "")
+            if cnt:
+                setattr(draft, field, new_val)
                 fixes.append(f"[自動修正:{category}] {field}『{found}』×{cnt} → 『{repl}』")
     return fixes
 
@@ -1739,7 +1724,7 @@ async def compose_substack_article(
 
     backends = _resolve_backends()
     from src import gemini_web
-    with gemini_web.off_for_drafts():   # 2026-12-21：網頁版寫正文只寫一半長，正文交給 agy
+    with gemini_web.off_for_drafts(int(profile.word_floor * .9)):   # 網頁版常只寫一半長：字數不到就換 agy（2026-12-22）
         result = await call_for_json(
             system=system,
             prompt=prompt,

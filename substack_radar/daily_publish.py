@@ -420,6 +420,14 @@ def link_series_part1(api, cand, url: str, ledger: dict) -> bool:
     return True
 
 
+def regular_articles_on() -> bool:
+    """從節目、訪談改寫的例行文章還寫不寫、發不發。
+
+    主編 2026-12-22：「你就只是一個書記，或者是說一個轉稿的人…應該是做不起來的」，改由審題台（essay_desk）自己審題。
+    .env 設 ESSAYS_ONLY=1 就停掉；寫稿腳本用同一個判斷，不再花額度寫。"""
+    return os.getenv("ESSAYS_ONLY") != "1"
+
+
 def run(day: date, *, dry_run: bool = False) -> int:
     from dotenv import load_dotenv
 
@@ -427,6 +435,12 @@ def run(day: date, *, dry_run: bool = False) -> int:
     if not should_email(day):
         print(f"[DailyPublish] 今天（週{'一二三四五六日'[day.weekday()]}）不是發文日，不發例行文章"
               "（2026-12-09 起只發會寄信的那幾篇；主編的觀點文另外看有沒有點頭）")
+        return 0
+    if not regular_articles_on():
+        if dry_run or send_arm(day) == slot_now():
+            print("[DailyPublish] 今天沒有備好的自己審題的文章；轉述節目的例行文章已停用，今天不發")
+            if not dry_run:
+                notify("今天沒有發文", "審題台沒有備好的文章，原因看 essay-desk 的紀錄")
         return 0
     ledger = _load_ledger()
     key = day.isoformat()
@@ -587,6 +601,44 @@ def publish_flagship(day: date, *, api=None, dry_run: bool = False) -> str | Non
     return url
 
 
+def publish_replacement(day: date, *, api=None, dry_run: bool = False, now: datetime | None = None) -> bool:
+    """當天排了「代替例行文章」的觀點文（判斷台寫的，或主編點頭要換上的；2026-12-22 主編：全自動，從他的判斷出發）。
+
+    回 True＝例行文章讓位：已經發了、送出過但還查不到網址、或還沒到寄出時段。
+    回 False＝照常發例行文章：沒排、草稿被主編刪掉，或還沒送出就出錯。送出過就絕不再發別篇，同一天不寄兩封。"""
+    entry = _load_flagship().get(day.isoformat()) or {}
+    if not (entry.get("approved") and entry.get("replaces_regular")):
+        return False
+    key = f"{day.isoformat()}#主打"
+    attempted = lambda: bool((_load_ledger().get(key) or {}).get("publish_attempted_at"))   # noqa: E731
+    if (_load_ledger().get(day.isoformat()) or {}).get("publish_attempted_at"):
+        print("[Replacement] 今天的例行文章已經送出過，觀點文不再發")
+        return True
+    if not dry_run and not attempted() and send_arm(day) != slot_now(now):
+        print(f"[Replacement] 今天發「{entry.get('title')}」，還沒到寄出時段，例行文章讓位")
+        return True
+    already = attempted()
+    try:
+        url = publish_flagship(day, api=api, dry_run=dry_run)
+    except Exception as exc:
+        print(f"[Replacement] ⚠️ 觀點文沒發成：{str(exc)[:160]}")
+        url = None
+    if dry_run:
+        return True
+    if not url and not attempted():
+        print("[Replacement] 觀點文發不了，改發例行文章")
+        return False
+    if url and not already:
+        cand = Candidate(DRAFTS_DIR / str(entry.get("folder") or "flagship"), {"title": entry.get("title")},
+                         "Hsin選觀點", str(entry.get("title") or ""), str(entry["draft_id"]), "")
+        try:
+            publish_note(cand, url)
+        except Exception as exc:
+            print(f"[Replacement] ⚠️ Notes 失敗（不影響發文）：{exc}")
+        refresh_reader_data()
+    return True
+
+
 def refresh_reader_data() -> None:
     """發完文順手更新讀者數據（2026-11-20）：選題評審的校準檔與標題實驗的成績每天更新，
     不用等週一的週報。失敗不影響發文。"""
@@ -608,7 +660,11 @@ def main(argv=None) -> int:
     if args.flagship:
         publish_flagship(day, dry_run=args.dry_run)
         return 0
+    if publish_replacement(day, dry_run=args.dry_run):
+        return 0
     code = run(day, dry_run=args.dry_run)
+    if (_load_flagship().get(day.isoformat()) or {}).get("replaces_regular"):
+        return code                       # 觀點文剛才已經試過發不了，不要在例行文章之後再寄第二封
     try:
         publish_flagship(day, dry_run=args.dry_run)
     except Exception as exc:

@@ -482,6 +482,11 @@ def _run_agy(prompt: str, model: str, timeout_s: int) -> str:
         raise RuntimeError(f"稽核鏈全部不可用（{str(exc)[:100]}）；最後一個 agy 錯誤：{last}")
 
 
+def _min_chars(article: str) -> int:
+    """整篇重寫後不能比原稿短兩成以上；網頁版寫不到就換 agy（2026-12-22）。"""
+    return int(len(re.findall(r"[\u4e00-\u9fff]", article)) * .8)
+
+
 def _extract_article(raw: str) -> str | None:
     m = re.search(r"<<<ARTICLE>>>\s*(.+?)\s*<<<END>>>", raw or "", re.S)
     if not m:
@@ -1304,7 +1309,7 @@ def _run_review_loop_ledger(article_md: str, *, fact_block: str, eval_kwargs: di
                                         facts=pack, article=current)
         try:
             from src import gemini_web, run_log
-            with run_log.stage(f"退稿重寫#{rewrites + 1}"), gemini_web.off_for_drafts():   # 整篇重寫跟初稿一樣交給 agy
+            with run_log.stage(f"退稿重寫#{rewrites + 1}"), gemini_web.off_for_drafts(_min_chars(current)):   # 重寫後不能比原稿短兩成以上
                 raw, who = run_writer_text(prompt, AUDIT_TIMEOUT_S)
         except Exception as exc:
             print(f"[Review] ⚠️ 寫手重寫失敗（{str(exc)[:120]}）；保留目前版本")
@@ -1409,7 +1414,7 @@ def _run_review_loop_legacy(article_md: str, *, fact_block: str, auditor: str, e
                                         facts=pack, article=current)
         try:
             from src import gemini_web, run_log
-            with run_log.stage(f"退稿重寫#{attempt + 1}"), gemini_web.off_for_drafts():   # 整篇重寫跟初稿一樣交給 agy
+            with run_log.stage(f"退稿重寫#{attempt + 1}"), gemini_web.off_for_drafts(_min_chars(current)):   # 重寫後不能比原稿短兩成以上
                 raw, who = run_writer_text(prompt, AUDIT_TIMEOUT_S)
         except Exception as exc:
             print(f"[Review] ⚠️ 寫手重寫失敗（{str(exc)[:120]}）；保留目前版本")

@@ -101,6 +101,20 @@ def prefer_words_from_snapshot(facts: dict) -> list[str]:
     return COLUMN_WORDS[best_col] if best_col is not None else []
 
 
+def _match_experience(text: str, experiences) -> tuple[dict | None, int]:
+    """用與 pick_topic 相同的關鍵詞比對，找出最相符的一條經歷。"""
+    text_low = (text or "").lower()
+    best_exp: dict | None = None
+    best_exp_hits = 0
+    for exp in experiences or ():
+        kws = exp.get("keywords") or ()
+        hits = sum(1 for kw in kws if kw and kw.lower() in text_low)
+        if hits > best_exp_hits:
+            best_exp_hits = hits
+            best_exp = exp
+    return best_exp, best_exp_hits
+
+
 def pick_topic(
     headlines,
     experiences,
@@ -126,14 +140,7 @@ def pick_topic(
             continue
 
         title_low = title.lower()
-        best_exp: dict | None = None
-        best_exp_hits = 0
-        for exp in exps:
-            kws = exp.get("keywords") or ()
-            hits = sum(1 for kw in kws if kw and kw.lower() in title_low)
-            if hits > best_exp_hits:
-                best_exp_hits = hits
-                best_exp = exp
+        best_exp, best_exp_hits = _match_experience(title, exps)
 
         pref_hits = sum(1 for w in pref if w.lower() in title_low)
         money = 3 if _MONEY_NUM_RE.search(title.translate(_FULLWIDTH_TRANS)) else 0
@@ -148,12 +155,15 @@ def pick_topic(
 
 
 def allowed_text(topic: dict) -> str:
-    """標題 + 來源 + 經歷整段 body（沒經歷就只有前兩個）。"""
+    """標題 + 來源 + 經歷整段 body + facts（有才加）。"""
     h = (topic or {}).get("headline") or {}
     parts = [h.get("title") or "", h.get("source") or ""]
     exp = (topic or {}).get("experience")
     if exp and exp.get("body"):
         parts.append(exp["body"])
+    facts = (topic or {}).get("facts")
+    if facts:
+        parts.append(str(facts))
     return "\n".join(p for p in parts if p)
 
 
@@ -163,6 +173,7 @@ def build_prompt(topic: dict) -> str:
     title = h.get("title") or ""
     source = h.get("source") or ""
     exp = (topic or {}).get("experience")
+    facts = (topic or {}).get("facts") or ""
 
     if exp and exp.get("body"):
         exp_block = f"【作者經歷庫條目】（只能照「怎麼用」允許的寫法帶出作者的判斷）\n{exp['body']}"
@@ -174,16 +185,30 @@ def build_prompt(topic: dict) -> str:
         exp_block = "【作者經歷庫條目】無"
         mid_rule = "中間段落：不要寫作者做過什麼，只談這個數字讓人卡住的抉擇。"
 
+    if facts:
+        facts_block = f"【查證素材】\n{facts}\n\n"
+        lead_rule = (
+            "2. 第一段講大家以為怎樣，第二段用一到兩個數字說其實怎樣（只能用素材裡的數字和寫法），"
+            "中間可以帶作者的判斷，最後一段問讀者會站哪一邊；不寫「影片」「短片」。\n"
+        )
+    else:
+        facts_block = ""
+        lead_rule = (
+            "2. 第一段：用這則新聞裡的數字講時事哪裡反常。數字只能用新聞標題（與上面經歷素材）裡原本就有的，"
+            "不准自己算、不准補。只能根據標題寫，不要補標題沒有的事實（原因、人名、公司說法、後續發展）。\n"
+        )
+
     return (
         "請用第一人稱「我」（作者本人）寫一則 Substack Note（站內短動態）。\n\n"
         f"【今日時事】\n"
         f"標題：{title}\n"
         f"來源：{source}\n\n"
+        f"{facts_block}"
         f"{exp_block}\n\n"
         "【寫作規則】\n"
         f"1. 繁體中文、台灣用語，第一人稱「我」，分 3～5 段（段落間空一行），"
         f"總字數 {MIN_CHARS}～{MAX_CHARS} 字（不含空白），純文字。\n"
-        "2. 第一段：用這則新聞裡的數字講時事哪裡反常。數字只能用新聞標題（與上面經歷素材）裡原本就有的，不准自己算、不准補。只能根據標題寫，不要補標題沒有的事實（原因、人名、公司說法、後續發展）。\n"
+        f"{lead_rule}"
         f"3. {mid_rule}\n"
         "4. 最後一段：問讀者會站哪一邊（一定要有問號），不說教、不給標準答案。\n"
         "5. 不放網址（http / www.）、hashtag（#）、@；不提瑞瑞、AI 同事；不要叫人訂閱。\n"
@@ -263,7 +288,8 @@ def _clean_output(raw: str) -> str:
                 text = text[1:-1].strip()
         if text == prev:
             break
-    return text
+    from src.locale_tw import fix_mainland_text
+    return fix_mainland_text(text)[0]            # 簡體字、大陸用語由程式換掉，不用退稿
 
 
 def write(topic: dict, *, chat, tries: int = 3) -> dict:
@@ -397,8 +423,9 @@ def run(
     live=None,
     out_dir=None,
     posted_path=None,
+    shorts=None,
 ) -> dict:
-    """每日時事 Note 主流程。"""
+    """每日時事 Note 主流程：先吃短影音查證好的題目，沒有或寫不過才走新聞標題。"""
     iso = day.isoformat()
     posted_file = Path(posted_path) if posted_path is not None else (PRIVATE / "notes_posted.jsonl")
     save_dir = Path(out_dir) if out_dir is not None else (PRIVATE / "daily_notes")
@@ -417,31 +444,73 @@ def run(
         and _row_date_iso(r) >= cutoff
     }
 
-    if headlines is None:
-        headlines = recent_headlines()
     if experiences_md is None:
         experiences_md = _load_default_experiences_md()
-    if snapshot_facts is None:
-        snapshot_facts = _load_latest_snapshot_facts()
-
     exps = load_experiences(experiences_md)
-    prefer_words = prefer_words_from_snapshot(snapshot_facts)
-    topic = pick_topic(headlines, exps, used_titles=used_titles, prefer_words=prefer_words)
-    if topic is None:
-        rec = {"date": iso, "status": "no_topic", "topic": None, "text": "", "issues": []}
-        _save_record(save_dir, iso, rec)
-        return rec
 
-    if chat is None:
-        from substack_radar import noon_notes
+    if shorts is None:
+        from substack_radar import research_pack, shorts_topic
 
-        chat = lambda p: noon_notes._agy_chat(p)[0]
+        # 短影音查證好的題目 → 每週深度研究的備用題庫（2026-12-22）→ 都沒有才用新聞標題
+        shorts_fn = lambda d, u: shorts_topic.latest(d, used_titles=u) or research_pack.bank_topic(d, used_titles=u)
+    else:
+        shorts_fn = shorts
 
-    written = write(topic, chat=chat)
+    def _get_chat():
+        nonlocal chat
+        if chat is None:
+            from substack_radar import noon_notes
+
+            chat = lambda p: noon_notes._agy_chat(p)[0]
+        return chat
+
+    topic = None
+    written = None
+    source_from = "news"
+
+    short_item = shorts_fn(day, used_titles)
+    if short_item:
+        short_title = short_item.get("title") or ""
+        short_axis = short_item.get("axis") or ""
+        short_url = short_item.get("url") or ""
+        short_facts = short_item.get("facts") or ""
+        short_exp, _ = _match_experience(f"{short_title}\n{short_axis}", exps)
+        short_topic = {
+            "headline": {"title": short_axis, "url": short_url, "source": "就數論事"},
+            "experience": short_exp,
+            "score": 0,
+            "facts": short_facts,
+            "short_title": short_title,
+        }
+        short_written = write(short_topic, chat=_get_chat())
+        if short_written["ok"]:
+            topic = short_topic
+            written = short_written
+            source_from = "shorts"
+
+    if written is None:
+        if headlines is None:
+            headlines = recent_headlines()
+        if snapshot_facts is None:
+            snapshot_facts = _load_latest_snapshot_facts()
+        prefer_words = prefer_words_from_snapshot(snapshot_facts)
+        topic = pick_topic(headlines, exps, used_titles=used_titles, prefer_words=prefer_words)
+        if topic is None:
+            rec = {"date": iso, "status": "no_topic", "topic": None, "text": "", "issues": []}
+            _save_record(save_dir, iso, rec)
+            return rec
+        written = write(topic, chat=_get_chat())
+        source_from = "news"
+
+    headline = topic["headline"]
+    logged_headline = topic["short_title"] if source_from == "shorts" else headline.get("title", "")
+
     if not written["ok"]:
         rec = {
             "date": iso,
             "status": "failed",
+            "from": source_from,
+            "headline": logged_headline,
             "topic": topic,
             "text": written.get("text", ""),
             "issues": written.get("issues", []),
@@ -456,6 +525,8 @@ def run(
         rec = {
             "date": iso,
             "status": "dry_run",
+            "from": source_from,
+            "headline": logged_headline,
             "topic": topic,
             "text": text,
             "issues": [],
@@ -473,16 +544,16 @@ def run(
     if url:
         stamp = datetime.now().isoformat(timespec="seconds")
         exp = topic.get("experience")
-        headline = topic["headline"]
         log_row = {
             "date": iso,
             "url": url,
             "posted_at": stamp,
             "text": text,
             "kind": "daily_news",
-            "headline": headline.get("title", ""),
+            "headline": logged_headline,
             "headline_url": headline.get("url", ""),
             "experience": exp["id"] if exp else None,
+            "from": source_from,
         }
         posted_file.parent.mkdir(parents=True, exist_ok=True)
         with posted_file.open("a", encoding="utf-8") as fh:
@@ -490,6 +561,8 @@ def run(
         rec = {
             "date": iso,
             "status": "posted",
+            "from": source_from,
+            "headline": logged_headline,
             "topic": topic,
             "text": text,
             "issues": [],
@@ -500,6 +573,8 @@ def run(
         rec = {
             "date": iso,
             "status": "post_failed",
+            "from": source_from,
+            "headline": logged_headline,
             "topic": topic,
             "text": text,
             "issues": [],

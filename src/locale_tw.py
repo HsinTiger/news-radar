@@ -100,11 +100,40 @@ MAINLAND_TERMS: List[Tuple[str, str, str]] = [
     ("智能手機", "智慧型手機",      "一般"),
     ("硅谷",     "矽谷",            "一般"),
     ("充值",     "儲值",            "一般"),
+    # ---- 2026-12-22 補充：評估 acchuang/zh-tw-humanizer（MIT）時，拿它的詞表比對我們 73 篇文章，
+    #      只收「真的出現過或常見、而且盲改不會錯」的。沒收的和原因見 docs/OPERATIONS.md。----
+    ("負載均衡", "負載平衡",        "資訊"),
+    ("宕機",     "當機",            "資訊"),
+    ("編程",     "程式設計",        "資訊"),
+    ("神經網絡", "神經網路",        "資訊"),
+    ("網絡效應", "網路效應",        "商業"),
+    ("搜索引擎", "搜尋引擎",        "資訊"),
+    ("人工智能", "人工智慧",        "資訊"),
+    ("雲計算",   "雲端運算",        "資訊"),
+    ("芯片",     "晶片",            "資訊"),
+    ("招聘",     "招募",            "商業"),
     # 故意排除（語境敏感／會撞台灣用語）：
     #   主板(股市主板)、隊列(球隊列表)、字符(數字符號)、溢出(水溢出)、補丁(衣服補丁)、
     #   變量/常量(改變量/正常量)、評論/社區/設備/通信/文本/字體/渲染(台灣本就通用)、
     #   數據/質量/智能/移動/用戶/文件(一對多，需語境)。
 ]
+
+
+# 要看前後文才算大陸用語的詞。2026-12-22 量過：單獨出現的「算法」六次有六次是「計算方法」（「有一個很土的算法：
+# 月租乘以 12」），全被改成「演算法」；「這個數字節目裡沒有給」被改成「這個數位元組目」。
+_GUARDS = {
+    "算法": r"(?<=推薦|排序|加密|搜尋|學習|優化|排程|分類|壓縮|平台)算法|(?<!演)算法(?=工程師|模型|推薦)",
+    "字節": r"(?<!數)字節(?!跳動|目)",
+    "編程": r"(?<!改)編程(?!度)",
+}
+
+
+def term_pattern(found: str, repl: str) -> "re.Pattern[str]":
+    """這個詞在什麼地方才該換。substack 與 meta 共用，不要各寫一份。"""
+    if found in _GUARDS:
+        return re.compile(_GUARDS[found])
+    prefix = repl.split(found)[0] if found in repl else ""          # 算法 ⊂ 演算法：避免演演算法
+    return re.compile((f"(?<!{re.escape(prefix)})" if prefix else "") + re.escape(found))
 
 
 _OPENCC = None
@@ -134,22 +163,39 @@ def to_traditional(text: str) -> str:
     cc = _cc()
     if not cc:
         return text
+    if not _has_simplified(text, cc):
+        return text
     out = cc.convert(text)
-    # 2026-11-20：s2tw 對「已經是繁體」的字也會動手——「不是只在談」→「不是隻在談」、「平台」→「平臺」、
-    # 「台灣」→「臺灣」。11/11「隻買第一」、11/19「不是隻在談 AI」都是這樣進了正式文章。
-    # 這兩個字在台灣繁體本來就這樣寫；原文以繁體為主時，把它們換回原字（簡體為主的稿子照常全轉，
-    # 「一只猫」仍會變「一隻貓」）。s2tw 是逐字對應、長度不變，才能逐字比對。
-    if len(out) == len(text) and _mostly_traditional(text, out):
-        out = "".join(src if src in _KEEP_IN_TRADITIONAL else dst for src, dst in zip(text, out))
+    # s2tw 對「已經是繁體」的字也會動手：「不是只在談」→「不是隻在談」（2026-11-20 發現），
+    # 「說明了」→「說明瞭」、「干擾」→「幹擾」、「獲准」→「獲準」、「拉升」→「拉昇」（2026-12-22 發現，
+    # 有五篇已經帶著這種錯字發出去）。所以沒有簡體字就完全不碰；繁體文章裡夾著簡體（引用的標題），
+    # 只轉「真的含有簡體字」的那一小段；整篇簡體的稿子照常全轉。
+    if _is_mixed(text, out):
+        return "".join(cc.convert(part) if _has_simplified(part, cc) else part for part in _CLAUSE.split(text))
     return out
 
 
-_KEEP_IN_TRADITIONAL = frozenset("只台")
+# 用標點切成小段，標點本身也留著（引用的簡體標題通常自成一段）
+_CLAUSE = re.compile(r"([\s，。！？；：、,.!?;:「」『』〈〉《》“”（）()\[\]｜|]+)")
+
+
+def _has_simplified(part: str, cc) -> bool:
+    """有「台灣字集裡沒有、轉了又會變」的字＝這一段是簡體。了、干、准、升這種兩邊都有的字不算。"""
+    for ch in part:
+        if "\u4e00" <= ch <= "\u9fff" and cc.convert(ch) != ch:
+            try:
+                ch.encode("big5")
+            except UnicodeEncodeError:
+                return True
+    return False
+
+
+_KEEP_IN_TRADITIONAL = frozenset("只台")          # 判斷「原文是不是以繁體為主」時不算數的字
 _T2S = None
 
 
-def _mostly_traditional(text: str, converted: str) -> bool:
-    """繁體專用字比簡體專用字多＝原文以繁體為主。"""
+def _is_mixed(text: str, converted: str) -> bool:
+    """繁體專用字超過簡體專用字的四分之一＝繁體文章夾著簡體，不是整篇簡體。"""
     global _T2S
     if _T2S is None:
         try:
@@ -161,7 +207,7 @@ def _mostly_traditional(text: str, converted: str) -> bool:
         return False
     simplified_only = sum(1 for a, b in zip(text, converted) if a != b and a not in _KEEP_IN_TRADITIONAL)
     traditional_only = sum(1 for a, b in zip(text, _T2S.convert(text)) if a != b)
-    return traditional_only > simplified_only
+    return traditional_only * 4 > simplified_only
 
 
 def fix_mainland_text(text: str) -> Tuple[str, List[str]]:
@@ -179,20 +225,9 @@ def fix_mainland_text(text: str) -> Tuple[str, List[str]]:
         fixes.append("[繁化] 簡體→台灣繁體")
         text = trad
     for found, repl, category in MAINLAND_TERMS:
-        if "／" in repl:
+        if "／" in repl or found not in text:
             continue  # 歧義 — 留給 audit 警告
-        if found not in text:
-            continue
-        if found in repl:
-            prefix = repl.split(found)[0]
-            if prefix:
-                pat = re.compile(f"(?<!{re.escape(prefix)}){re.escape(found)}")
-                new_text, cnt = pat.subn(repl, text)
-                if cnt:
-                    text = new_text
-                    fixes.append(f"[TW:{category}]『{found}』×{cnt}→『{repl}』")
-                continue
-        cnt = text.count(found)
-        text = text.replace(found, repl)
-        fixes.append(f"[TW:{category}]『{found}』×{cnt}→『{repl}』")
+        text, cnt = term_pattern(found, repl).subn(repl, text)
+        if cnt:
+            fixes.append(f"[TW:{category}]『{found}』×{cnt}→『{repl}』")
     return text, fixes

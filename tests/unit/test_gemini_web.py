@@ -499,4 +499,173 @@ def test_every_rewrite_stage_in_the_review_loops_is_wrapped():
     from substack_radar import quality_loop as q
 
     lines = [ln for ln in inspect.getsource(q).splitlines() if 'run_log.stage(f"退稿重寫#' in ln]
-    assert len(lines) == 2 and all("gemini_web.off_for_drafts()" in ln for ln in lines)
+    assert len(lines) == 2 and all("gemini_web.off_for_drafts(_min_chars(current))" in ln for ln in lines)
+
+
+# ---------- 2026-12-22：網頁版第一優先（Neon＋思考程度高＋Deep Research），寫不夠長才換 agy ----------
+
+def test_short_answers_fall_back_without_counting_as_broken(monkeypatch):
+    from src import gemini_web as g
+    monkeypatch.setattr(g, "wants", lambda *a: True)
+    monkeypatch.setattr(g, "_guarded", lambda fn, p, m, w: "字" * 500)
+    monkeypatch.setattr(g, "_fails", 0)
+    assert g.ask("題目", "gemini-4-neon-high") == "字" * 500
+    with g.need_chars(501), pytest.raises(g.GeminiWebUnavailable) as e:
+        g.ask("題目", "gemini-4-neon-high")
+    assert e.value.kind == "short" and g._fails == 0
+    with g.need_chars(500):
+        assert g.ask("題目", "gemini-4-neon-high")
+
+
+def test_drafts_go_to_the_web_first_only_when_switched_on(monkeypatch):
+    from src import gemini_web as g
+    monkeypatch.setenv("GEMINI_WEB_DRAFT", "1")
+    with g.off_for_drafts(1800):
+        assert g._NEED.get() == 1800 and g._OFF.get() is False
+    monkeypatch.setenv("GEMINI_WEB_DRAFT", "0")
+    with g.off_for_drafts(1800):
+        assert g._OFF.get() is True
+
+
+class _SwitchEl:
+    def __init__(self, state, name):
+        self.state, self.name = state, name
+        self.first = self.last = self
+
+    def count(self):
+        return 0 if self.state.get(self.name) is None else 1
+
+    def get_attribute(self, _k):
+        return self.state[self.name]
+
+    def click(self, **_k):
+        if self.state.get("stuck") != self.name:
+            self.state[self.name] = "false"
+
+
+class _SwitchPage:
+    def __init__(self, **state):
+        self.state = state
+
+    def locator(self, sel):
+        return _SwitchEl(self.state, "personal")
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+
+def test_research_never_runs_with_personalization_on():
+    from src import gemini_web as g
+    g._personalization_off(_SwitchPage(personal=None))          # 沒有這個開關：本來就沒有個人化
+    page = _SwitchPage(personal="true")
+    g._personalization_off(page)
+    assert page.state["personal"] == "false"
+    with pytest.raises(g.GeminiWebUnavailable) as e:
+        g._personalization_off(_SwitchPage(personal="true", stuck="personal"))
+    assert e.value.kind == "privacy"
+
+
+def test_research_quota_does_not_pause_ordinary_questions(monkeypatch, tmp_path):
+    import contextlib
+    from src import gemini_web as g
+    monkeypatch.setattr(g, "MARKER", tmp_path / "m.json")
+    monkeypatch.setattr(g, "_lock", lambda s: contextlib.nullcontext())
+    monkeypatch.setattr(g, "_ensure_chrome", lambda: None)
+    monkeypatch.setattr(g, "_register_close", lambda: None)
+    monkeypatch.setattr(g, "_fails", 0)
+
+    def used_up(*_a):
+        raise g.GeminiWebUnavailable("次數用完", "research_quota")
+    with pytest.raises(g.GeminiWebUnavailable):
+        g._guarded(used_up, "p", "Neon", 60)
+    assert g._fails == 0 and not (tmp_path / "m.json").exists()
+
+
+class _ResearchPage:
+    """假頁面：切模型會洗掉工具、開工具會把模型跳回氦（flips 次），模擬 2026-12-22 實際遇到的狀況。"""
+
+    def __init__(self, flips):
+        self.mode, self.tool, self.flips = "氦", False, flips
+
+    def evaluate(self, _js):
+        return "Deep Research" if self.tool else ""
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+    def locator(self, _sel):
+        page = self
+
+        class L:
+            first = property(lambda self: self)
+
+            def inner_text(self, timeout=0):
+                return page.mode
+        return L()
+
+
+@pytest.mark.parametrize("flips, ok", [(0, True), (2, True), (99, False)])
+def test_research_only_starts_with_neon_and_the_tool_on(monkeypatch, flips, ok):
+    from src import gemini_web as g
+    page = _ResearchPage(flips)
+
+    def pick(p, mode):
+        p.mode, p.tool = mode, False
+
+    def turn_on(p):
+        p.tool = True
+        if p.flips > 0:
+            p.flips -= 1
+            p.mode = "氦"
+    monkeypatch.setattr(g, "_pick_mode", pick)
+    monkeypatch.setattr(g, "_pick_thinking", lambda p, level: True)
+    monkeypatch.setattr(g, "_turn_on_research", turn_on)
+    if ok:
+        g._ready_for_research(page, "Neon")
+        assert page.mode == "Neon" and page.tool
+    else:
+        with pytest.raises(g.GeminiWebUnavailable, match="Neon"):
+            g._ready_for_research(page, "Neon")
+
+
+def test_research_checks_everything_before_sending():
+    import inspect
+    from src import gemini_web as g
+    src = inspect.getsource(g._send_and_wait_plan)
+    assert src.index("_ready_for_research(page, mode)") < src.index("insert_text(prompt)") < src.index("SEL_SEND")
+    assert "_personalization_off(page)" in inspect.getsource(g._turn_on_research)
+    assert g.mode_for("gemini-4-neon-high") == "Neon" and g.THINKING == "高" and g.RESEARCH_THINKING == "中等"
+
+
+def test_research_tries_neon_twice_before_the_fallback(monkeypatch, tmp_path):
+    from src import gemini_web as g
+    calls = []
+    monkeypatch.setattr(g, "RESEARCH_MARKER", tmp_path / "m.json")
+    page = type("P", (), {"set_viewport_size": lambda self, v: None, "url": ""})()
+    monkeypatch.setattr(g, "_send_and_wait_plan", lambda p, q, mode: calls.append(mode))
+    with pytest.raises(g.GeminiWebUnavailable, match="研究計畫"):
+        g._drive_research(page, "p", "Neon", 10)
+    assert calls == ["Neon", "Neon", "氦"]
+    calls.clear()
+    monkeypatch.setattr(g, "RESEARCH_FALLBACK", "")
+    with pytest.raises(g.GeminiWebUnavailable):
+        g._drive_research(page, "p", "Neon", 10)
+    assert calls == ["Neon", "Neon"]
+
+
+def test_after_neon_fails_hydrogen_goes_first_for_a_week(monkeypatch, tmp_path):
+    """主編 2026-12-22：「如果 Neon 真的不行就回到 hydrogen 吧」；一週後自動再給 Neon 機會。"""
+    from datetime import datetime, timedelta
+    from src import gemini_web as g
+    now = datetime(2026, 12, 22, 21, 0)
+    monkeypatch.setattr(g, "RESEARCH_MARKER", tmp_path / "m.json")
+    monkeypatch.setattr(g, "STATE_DIR", tmp_path)
+    assert g._research_order("Neon", now) == ["Neon", "Neon", "氦"]
+    g._note_research_model("Neon", False, "氦", now)                       # 兩個都失敗：不怪 Neon
+    assert g._research_order("Neon", now) == ["Neon", "Neon", "氦"]
+    g._note_research_model("Neon", True, "氦", now)
+    assert g._research_order("Neon", now + timedelta(days=6)) == ["氦", "氦"]
+    g._note_research_model("Neon", True, "氦", now + timedelta(days=6))    # 用氦成功不會把期限往後延
+    assert g._research_order("Neon", now + timedelta(days=7)) == ["Neon", "Neon", "氦"]
+    g._note_research_model("Neon", True, "Neon", now + timedelta(days=7))  # Neon 好了：清掉紀錄
+    assert not (tmp_path / "m.json").exists()

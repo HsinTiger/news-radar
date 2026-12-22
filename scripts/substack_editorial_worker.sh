@@ -30,8 +30,8 @@ from datetime import date
 from dotenv import load_dotenv
 load_dotenv(".env", override=True)
 sys.path.insert(0, ".")
-from substack_radar.daily_publish import should_email
-sys.exit(0 if should_email(date.today()) else 10)
+from substack_radar.daily_publish import regular_articles_on, should_email
+sys.exit(0 if should_email(date.today()) and regular_articles_on() else 10)   # ESSAYS_ONLY=1：不再寫轉述稿
 ')
   _gate_rc=$?
   if [ "$_gate_rc" = "10" ]; then

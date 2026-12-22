@@ -185,14 +185,15 @@ def check(note: str, allowed: str, *, ruirui: bool = True) -> list[str]:
 
 
 def parse_note(raw: str) -> str:
-    """只收 <note>…</note> 裡的字；統一換行、段落之間空一行、中英之間補空白。"""
+    """只收 <note>…</note> 裡的字；統一換行、段落之間空一行、中英之間補空白，簡體字和大陸用語換掉。"""
+    from src.locale_tw import fix_mainland_text
     from substack_radar.headline_desk import pangu
 
     m = re.search(r"<note>(.*?)</note>", raw or "", re.S)
     if not m:
         return ""
     paras = [p.strip() for p in re.split(r"\n+", m.group(1).replace("\r\n", "\n")) if p.strip()]
-    return "\n\n".join(pangu(p) for p in paras)
+    return fix_mainland_text("\n\n".join(pangu(p) for p in paras))[0]
 
 
 def _posted_rows() -> list[dict]:

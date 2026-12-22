@@ -37,6 +37,13 @@ def _topic():
     return dn.pick_topic(HEADLINES, dn.load_experiences(EXP_MD))
 
 
+@pytest.fixture(autouse=True)
+def _no_shorts(monkeypatch):
+    """這份測試只測新聞那條路；短影音來源在 test_shorts_topic.py（2026-12-22）。"""
+    from substack_radar import shorts_topic
+    monkeypatch.setattr(shorts_topic, "latest", lambda *a, **k: None)
+
+
 class FakeChat:
     def __init__(self, outs):
         self.outs, self.prompts = list(outs), []

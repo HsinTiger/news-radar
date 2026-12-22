@@ -263,3 +263,40 @@ Stop and keep evidence when any of these occurs:
 Do not delete posts, Release assets, audit events, or local logs during triage.
 Pause the relevant workflow/LaunchAgent, capture the run URL and timestamps,
 then restore from the last verified Release asset if state corruption is proven.
+
+## Substack：審題台、深度研究、每日 Note（2026-12-22）
+
+**原則（主編 2026-12-22）**：不再把影片、訪談改寫成文章。每篇自己審題；影片只是發想起點，內容不進寫手。
+
+| 排程（launchd） | 時間 | 做什麼 |
+|---|---|---|
+| `com.hsin.news-radar.essay-desk` | 21:10 | 備稿：審題 → Deep Research → 回原網頁對帳 → 撰寫 → 畫圖 → 建 Substack 草稿。手上有兩篇就不做。週日順便補 Note 備用題庫 |
+| 同上 | 10:40、14:10 | 發文日（週一、四）從備好的挑一篇，寫進 `.flagship.json`（`by=essay_desk`、`replaces_regular`）；沒有就當場補寫一篇 |
+| `com.hsin.news-radar.daily-publish` | 17:00 | 寄出當天那篇（`publish_replacement`）。同一天絕不寄兩封 |
+| `com.hsin.news-radar.daily-note` | 12:30 | Note 題目來源依序：短影音查證好的題目 → 每週題庫 → 新聞標題 |
+
+- 開關（`.env`）：`ESSAY_DESK_LIVE=1` 才建草稿和排程；`ESSAYS_ONLY=1` 停掉節目改寫的例行文章（寫稿和發文都停）；`GEMINI_WEB_DRAFT=1` 正文先走網頁版、字數不到自動換 agy；`DAILY_NOTE_LIVE=1`。
+- 主編不想發某一篇：在 Substack 刪掉那份草稿。程式會改發另一篇備好的，題目也不會再寫一次。
+- 紀錄：`/tmp/news-radar-essay-desk.*.log`；狀態 `data/private/essay_desk.json`；研究包 `data/private/research_packs/`（都不進 git）。
+- Deep Research 用專用 Chrome（埠 9339）。先試 Neon，不行改用氦，記在 `gemini_research_model.json`，一週後自動再試 Neon。每次都先關掉那次對話的「個人化智慧服務」，關不掉就不做。跑太久會記下對話（`*.pending`），下一輪回去收報告。
+- 對帳規則：數值要出現在它引用的那一頁，而且年份不能對不上；抓不到的網頁一律不採用。
+- 測試不可以真的開研究：`research_pack.build` 在 pytest 裡會直接回 None。
+
+### 評估過、沒有接的：zh-tw-humanizer（2026-12-22）
+
+`github.com/acchuang/zh-tw-humanizer`（MIT，看的是 commit `969a2550d843`，v2.0.0）。`scripts/check.py` 只用標準庫、不連網、不執行外部指令。
+拿 73 篇文章正文（22.8 萬字）和 31 則 Note 實測，結論是**不接，只收了十個詞**：
+
+| 看什麼 | 結果 |
+|---|---|
+| 硬規則：大陸用語 | 文章 233 個命中，至少 82% 是誤報：「數據」118、「用戶」45、「算法」28（22 個其實是正確的「演算法」，6 個是「計算方法」）。Note 0 個 |
+| 硬規則：破折號、簡體字 | 我們本來就有閘門；簡體字多半是引用的影片原標題，不該改 |
+| 句型提示（`--patterns`） | 一半以上是「不是…而是」，現有規則已限制一次 |
+| 照它的提示退回改一次，再盲測 | 三個不同家的模型、前後順序對調：句型類**原稿 23 票、改稿 8 票**，愈改愈不順；「招聘→徵才」6 票全選改稿 |
+
+所以有用的只有換用語，而這件事 `src/locale_tw.py` 用程式就能做，不必退稿、不花額度。這次做的事：
+- 詞表補十個盲改不會錯的詞（招聘、編程、宕機、芯片、負載均衡…）。沒收的：數據、用戶、工資、網絡（人際網絡）、搜索（搜索隊）、回滾（來回滾動）、博主（賭博主要）。
+- 審題台、每日 Note、投稿頁的 Note 接上同一張表（原本只有舊文章流程和 Meta 有接）。
+- 修掉自己的錯：簡轉繁會把乾淨的繁體改壞（說明瞭、幹擾、獲準、拉昇），已有五篇帶著錯字發出去。現在沒有簡體字就一個字都不碰。
+
+以後要重評：同一套做法在 `tests/unit/test_locale_tw.py` 有真實案例，先看新規則會不會動到乾淨的稿子，再看盲測。

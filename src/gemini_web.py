@@ -39,15 +39,24 @@ MARKER = STATE_DIR / "gemini_web_pause.json"
 LOCK = STATE_DIR / "gemini_web.lock"
 MAX_CHARS = int(os.getenv("GEMINI_WEB_MAX_CHARS", "90000"))
 WAIT_S = int(os.getenv("GEMINI_WEB_TIMEOUT_S", "720"))          # 一題最多等 12 分鐘
+RESEARCH_WAIT_S = int(os.getenv("GEMINI_WEB_RESEARCH_S", "2400"))   # Deep Research 最多等 40 分鐘（2026-12-22 實測一次 7 分鐘、一次超過 22 分鐘）
+# 深度研究用 Neon＋中等：2026-12-22 實測 Neon「高」四次都生不出研究計畫，「中等」50 秒就有。
+RESEARCH_THINKING = os.getenv("GEMINI_WEB_RESEARCH_THINKING", "中等")
+# 備案：2026-12-22 下午 Neon 的深度研究 11 次只成功 1 次（一直停在「正在生成研究計畫」，一句話的題目也一樣），氦 2 次都成功。
+# 主編要 Neon，所以永遠先試 Neon；兩次不行才用氦，總比沒有研究好。設成空字串就不用備案。
+RESEARCH_FALLBACK = os.getenv("GEMINI_WEB_RESEARCH_FALLBACK", "氦")
+PLAN_WAIT_S = int(os.getenv("GEMINI_WEB_PLAN_S", "240"))        # 等研究計畫；畫面會卡住，每分鐘重新整理一次對話
+THINKING = os.getenv("GEMINI_WEB_THINKING", "高")               # 思考程度：低／中等／高。2026-12-22 發現一直停在「低 快速高效」
 LOCK_WAIT_S = int(os.getenv("GEMINI_WEB_LOCK_WAIT_S", "240"))   # 別的排程在用，最多排 4 分鐘
 PAUSE_HOURS = {"login": 12, "captcha": 12, "quota": 5, "flaky": 1}
 MAX_FAILS_PER_PROCESS = 2
 
 # 失敗類型：login／captcha／quota 會記暫停；busy（鎖被佔）不算網頁版的錯；其他算 error。
 class GeminiWebUnavailable(RuntimeError):
-    def __init__(self, message: str, kind: str = "error"):
+    def __init__(self, message: str, kind: str = "error", chat: str = ""):
         super().__init__(message)
         self.kind = kind
+        self.chat = chat          # kind="pending"：研究還在 Google 那邊跑，下次用這個對話回來收報告
 
 
 _fails = 0
@@ -65,14 +74,30 @@ def off():
         _OFF.reset(token)
 
 
+_NEED = contextvars.ContextVar("gemini_web_need", default=0)
+
+
 @contextmanager
-def off_for_drafts():
+def need_chars(n: int):
+    """這一段的回答至少要有 n 個中文字；網頁版寫太短就當成這題不行，改走 agy（2026-12-22 主編：正文也先給網頁版）。
+    太短不算網頁版壞掉，不計入連錯次數。"""
+    token = _NEED.set(int(n))
+    try:
+        yield
+    finally:
+        _NEED.reset(token)
+
+
+@contextmanager
+def off_for_drafts(min_chars: int = 0):
     """正文初稿和整篇重寫不走網頁版，直接交給 agy。
     2026-12-21 實測（同一份調研、同一套規則，各寫一次）：網頁版只寫 1,350–1,700 字（規定 2,000 起），
     agy Gemini Neon (High) 寫 2,800–3,000 字。主編的原則是「網頁版真的不行再用 agy」，正文這一步就是不行。
-    標題台、調研摘要、故事組這些短的照樣先走網頁版。要讓正文也走網頁版：.env GEMINI_WEB_DRAFT=1。"""
+    標題台、調研摘要、故事組這些短的照樣先走網頁版。要讓正文也走網頁版：.env GEMINI_WEB_DRAFT=1。
+    2026-12-22 補記：那次實測時「思考程度」停在「低」；改成「高」並重測後的結論見 need_chars。"""
     if os.getenv("GEMINI_WEB_DRAFT", "0") == "1":
-        yield
+        with need_chars(min_chars):          # 網頁版先寫，寫不到這個字數就自動換 agy
+            yield
         return
     with off():
         yield
@@ -126,11 +151,36 @@ def wants(model: str | None, prompt: str = "") -> bool:
 
 def ask(prompt: str, model: str | None, timeout_s: int | None = None) -> str:
     """問網頁版一題、回全文。不行就丟 GeminiWebUnavailable（呼叫端改走 agy）。"""
-    global _fails
     if not wants(model, prompt):
         raise GeminiWebUnavailable("網頁版這次不接（關掉、暫停中、不是 Gemini 或題目太長）", "skip")
-    mode = mode_for(model)
-    wait_s = max(60, min(int(timeout_s or WAIT_S), WAIT_S))
+    text = _guarded(_run, prompt, mode_for(model), max(60, min(int(timeout_s or WAIT_S), WAIT_S)))
+    need = _NEED.get()
+    got = len(re.findall(r"[\u4e00-\u9fff]", text))
+    if need and got < need:
+        raise GeminiWebUnavailable(f"網頁版只寫了 {got} 個中文字，這題要 {need} 個", "short")
+    return text
+
+
+def research(prompt: str, timeout_s: int | None = None, resume: str = "") -> dict:
+    """Deep Research（2026-12-22 主編：第一優先交給網頁版最好的模型＋deep research）。回 {"text", "html", "seconds"}。
+
+    臨時對話沒有這個工具，只能用一般對話；一般對話預設開著「個人化智慧服務」（會參考主編的私人資料），
+    所以每次都先在這次對話裡關掉、確認關好才開始，關不掉就不做。官方說明：工具選單的開關只管這次對話。"""
+    if _OFF.get() or not enabled() or _fails >= MAX_FAILS_PER_PROCESS or paused() is not None:
+        raise GeminiWebUnavailable("網頁版這次不接（關掉或暫停中）", "skip")
+    t0 = time.monotonic()
+    wait_s, mode = int(timeout_s or RESEARCH_WAIT_S), os.getenv("GEMINI_WEB_MODE", "Neon")
+    if resume:       # 上次等不到的那份：回同一個對話收
+        out = _guarded(_run_collect, resume, mode, wait_s)
+    else:
+        # 等計畫最多要試三次，每次 PLAN_WAIT_S，加在外層的總時限裡
+        out = _guarded(_run_research, prompt, mode, wait_s + 3 * PLAN_WAIT_S)
+    return {**out, "seconds": int(time.monotonic() - t0)}
+
+
+def _guarded(fn, prompt: str, mode: str, wait_s: int):
+    """排隊拿鎖、開專用 Chrome、跑一題；登入／真人驗證／額度用完會記暫停。"""
+    global _fails
     try:
         with _lock(LOCK_WAIT_S):
             _ensure_chrome()
@@ -138,15 +188,15 @@ def ask(prompt: str, model: str | None, timeout_s: int | None = None) -> str:
             # Playwright 的同步版不能在 asyncio 迴圈的執行緒裡跑；一律丟到另一條執行緒（寫稿那段是 async）。
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 try:
-                    text = pool.submit(_run, prompt, mode, wait_s).result(timeout=wait_s + 120)
+                    out = pool.submit(fn, prompt, mode, wait_s).result(timeout=wait_s + 120)
                 except GeminiWebUnavailable as exc:
                     if exc.kind != "non_answer":
                         raise
                     # 操作手冊：答非所問就開新對話原文重送一次，還不行才放棄（2026-12-21 實測遇過）。
                     print(f"[GeminiWeb] ↻ {exc}，開新對話重送一次")
-                    text = pool.submit(_run, prompt, mode, wait_s).result(timeout=wait_s + 120)
+                    out = pool.submit(fn, prompt, mode, wait_s).result(timeout=wait_s + 120)
     except GeminiWebUnavailable as exc:
-        if exc.kind == "busy":
+        if exc.kind in ("busy", "research_quota", "pending"):      # 深度研究的次數用完或還在跑，一般問答還能用，不暫停
             raise
         _fails += 1
         if exc.kind in ("login", "captcha", "quota"):
@@ -160,7 +210,7 @@ def ask(prompt: str, model: str | None, timeout_s: int | None = None) -> str:
             pause("flaky", f"{type(exc).__name__}: {exc}")
         raise GeminiWebUnavailable(f"{type(exc).__name__}: {str(exc)[:160]}") from exc
     _fails = 0
-    return text
+    return out
 
 
 # ---------- 鎖與專用 Chrome ----------
@@ -274,6 +324,18 @@ def close_chrome() -> None:
 # ---------- 操作網頁（選擇器 2026-12-21 對著真的 gemini.google.com 查的；改版時只要改這一段） ----------
 
 def _run(prompt: str, mode: str, wait_s: int) -> str:
+    return _with_page(_drive, prompt, mode, wait_s)
+
+
+def _run_research(prompt: str, mode: str, wait_s: int) -> dict:
+    return _with_page(_drive_research, prompt, mode, wait_s)
+
+
+def _run_collect(chat: str, mode: str, wait_s: int) -> dict:
+    return _with_page(_drive_collect, chat, mode, wait_s)
+
+
+def _with_page(drive, prompt: str, mode: str, wait_s: int):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -281,7 +343,7 @@ def _run(prompt: str, mode: str, wait_s: int) -> str:
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = ctx.new_page()
         try:
-            return _drive(page, prompt, mode, wait_s)
+            return drive(page, prompt, mode, wait_s)
         finally:
             try:
                 page.close()
@@ -347,6 +409,30 @@ def _pick_mode(page, mode: str) -> None:
         raise GeminiWebUnavailable(f"模式切不到「{want}」", "error")
 
 
+def _pick_thinking(page, level: str) -> bool:
+    """思考程度（模式選單的子選單，要滑過去才展開）。選不到不算失敗，用原本的程度繼續，但要印出來。"""
+    if not level:
+        return False
+    try:
+        page.locator(SEL_MODE_BTN).first.click()
+        page.wait_for_timeout(900)
+        page.locator('[role="menuitem"]').filter(has_text="思考程度").last.hover(timeout=5_000)
+        page.wait_for_timeout(900)
+        item = page.locator(SEL_MODE_ITEM).filter(has_text=re.compile(rf"^\s*{re.escape(level)}\s")).last
+        if item.get_attribute("aria-checked") != "true":
+            item.click(timeout=5_000)
+        page.wait_for_timeout(600)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+        return True
+    except Exception as exc:
+        print(f"[GeminiWeb] ⚠️ 思考程度沒切到「{level}」，用原本的：{str(exc)[:80]}")
+        for _ in range(2):
+            page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+        return False
+
+
 def _copy_out(page) -> str:
     try:
         page.evaluate(JS_COPY_HOOK)
@@ -407,9 +493,210 @@ def _drive(page, prompt: str, mode: str, wait_s: int) -> str:  # pragma: no cove
         temp.first.click()
         page.wait_for_timeout(800)
     _pick_mode(page, mode)
+    _pick_thinking(page, THINKING)
     page.locator(SEL_EDITOR).first.click()
     page.keyboard.insert_text(prompt)
     page.wait_for_timeout(600)
     n_before = page.locator(SEL_RESP).count()
     page.locator(SEL_SEND).first.click(timeout=15_000)
     return _wait_answer(page, n_before, wait_s)
+
+
+# ---------- Deep Research（2026-12-22） ----------
+
+SEL_TOOLS = 'button[aria-label="上傳與工具"]'
+SEL_PERSONAL = '.cdk-overlay-container [role="switch"][aria-label="個人化智慧服務"]'
+SEL_PANEL = "deep-research-immersive-panel"
+START_RE = re.compile(r"開始研究|Start research")
+RESEARCH_LIMIT = re.compile(r"(Deep Research|深入研究|研究).{0,30}(上限|額度|limit)", re.I)
+
+
+# 輸入框附近開著的工具（開啟後會出現可以取消的小標籤，提示字也會變成「你想研究什麼？」）
+JS_ACTIVE_TOOLS = """() => { const e = document.querySelector('div.ql-editor'); if (!e) return '';
+  let n = e; for (let i = 0; i < 9 && n.parentElement; i++) n = n.parentElement;
+  const on = /研究|research/i.test(e.getAttribute('data-placeholder') || '') ? 'Deep Research ' : '';
+  return on + [...n.querySelectorAll('button')].map(b => (b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).join(' '); }"""
+
+
+def _open_tools(page) -> None:
+    page.locator(SEL_TOOLS).first.click(timeout=15_000)
+    page.wait_for_timeout(1_200)
+    page.locator('.cdk-overlay-container [role="menuitem"]').filter(has_text="更多工具").first.hover(timeout=8_000)
+    page.wait_for_timeout(1_600)
+
+
+def _personalization_off(page) -> None:
+    """選單要已經展開。沒有這個開關（功能沒開放）＝本來就沒有個人化；有開關就一定要確認關掉。"""
+    sw = page.locator(SEL_PERSONAL)
+    if not sw.count():
+        return
+    if sw.first.get_attribute("aria-checked") != "false":
+        sw.first.click(timeout=8_000)
+        page.wait_for_timeout(1_200)
+    if sw.first.get_attribute("aria-checked") != "false":
+        raise GeminiWebUnavailable("關不掉這次對話的個人化，不做深度研究", "privacy")
+
+
+def _turn_on_research(page) -> None:
+    _open_tools(page)
+    _personalization_off(page)
+    tool = page.locator('.cdk-overlay-container [role="menuitemcheckbox"]').filter(has_text="Deep Research")
+    if not tool.count() or not tool.first.is_visible():      # 關掉個人化之後選單可能收起來
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+        _open_tools(page)
+    if not tool.count():
+        raise GeminiWebUnavailable("工具選單裡沒有 Deep Research", "research_quota")
+    if tool.first.get_attribute("aria-disabled") == "true":
+        raise GeminiWebUnavailable("Deep Research 現在不能用（可能次數用完）", "research_quota")
+    if tool.first.get_attribute("aria-checked") != "true":
+        tool.first.click(timeout=8_000)
+    else:
+        page.keyboard.press("Escape")
+    page.wait_for_timeout(1_500)
+
+
+def _ready_for_research(page, mode: str, tries: int = 3) -> None:
+    """送出前三件事要同時成立：模型是 Neon、Deep Research 開著、個人化關掉。
+
+    主編 2026-12-22：「記得用 Neon，出來的報告品質有差」。切模型會把 Deep Research 洗掉、開工具也可能把模型跳回氦，
+    所以兩邊都設好之後再一起檢查，不成立就重來；三次都不成立就不送。"""
+    shown, on = "", False
+    for _ in range(tries):
+        if mode not in (page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or ""):
+            _pick_mode(page, mode)
+            _pick_thinking(page, RESEARCH_THINKING if mode == "Neon" else "")
+        if "Deep Research" not in (page.evaluate(JS_ACTIVE_TOOLS) or ""):
+            _turn_on_research(page)
+        for _ in range(6):                                    # 小標籤要一兩秒才出現
+            shown = re.sub(r"\s+", " ", page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or "").strip()
+            on = "Deep Research" in (page.evaluate(JS_ACTIVE_TOOLS) or "")
+            if on and mode in shown:
+                print(f"[GeminiWeb] 🔎 深度研究，模型 {shown}")
+                return
+            page.wait_for_timeout(700)
+    raise GeminiWebUnavailable(f"深度研究要用 {mode} 而且工具開著才送；現在模型「{shown}」、工具{'開' if on else '沒開'}", "error")
+
+
+RESEARCH_MARKER = STATE_DIR / "gemini_research_model.json"
+RESEARCH_RETRY_DAYS = 7
+
+
+def _research_order(mode: str, now: datetime | None = None) -> list[str]:
+    """先試哪個模型。主編 2026-12-22：要 Neon；「如果 Neon 真的不行就回到 hydrogen 吧」。
+
+    Neon 失敗過就一週內直接用氦（每試一次 Neon 要空等 8 分鐘，還會留下卡住的研究），一週後自動再試。"""
+    if not RESEARCH_FALLBACK or RESEARCH_FALLBACK == mode:
+        return [mode, mode]
+    try:
+        bad = datetime.fromisoformat(json.loads(RESEARCH_MARKER.read_text(encoding="utf-8"))["failed_at"])
+        if (now or datetime.now()) - bad < timedelta(days=RESEARCH_RETRY_DAYS):
+            return [RESEARCH_FALLBACK, RESEARCH_FALLBACK]
+    except Exception:
+        pass
+    return [mode, mode, RESEARCH_FALLBACK]
+
+
+def _note_research_model(mode: str, ok: bool, used: str | None, now: datetime | None = None) -> None:
+    """只有「換成氦就成功」才記 Neon 不行；兩個都失敗多半是 Google 那邊整個有狀況，不算 Neon 的帳。"""
+    if ok and used == mode:
+        RESEARCH_MARKER.unlink(missing_ok=True)
+    elif ok and used == RESEARCH_FALLBACK and len(_research_order(mode, now)) == 3:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        RESEARCH_MARKER.write_text(json.dumps({"model": mode, "failed_at": (now or datetime.now()).isoformat(timespec="seconds")}), encoding="utf-8")
+        print(f"[GeminiWeb] {mode} 的深度研究不行、{used} 可以：接下來 {RESEARCH_RETRY_DAYS} 天直接用 {used}")
+
+
+def _send_and_wait_plan(page, prompt: str, mode: str):
+    """送出題目、等「開始研究」出現，回那顆按鈕；這次沒成功回 None（讓外面重送）。
+
+    2026-12-22 實測會遇到兩種怪狀況：計畫其實好了、畫面沒更新（重新整理就看到）；整個對話不見、退回首頁（要重送）。"""
+    page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+    _check_blocked(page)
+    page.locator(SEL_EDITOR).first.wait_for(timeout=30_000)
+    _check_blocked(page, deep=True)
+    page.wait_for_timeout(2_000)
+    _pick_mode(page, mode)
+    _pick_thinking(page, RESEARCH_THINKING if mode == "Neon" else "")
+    _ready_for_research(page, mode)
+    page.locator(SEL_EDITOR).first.click()
+    page.keyboard.insert_text(prompt)
+    page.wait_for_timeout(1_200)
+    page.locator(SEL_SEND).first.click(timeout=15_000)
+    start = page.get_by_role("button", name=START_RE)
+    began, reloaded, chat = time.monotonic(), time.monotonic(), ""
+    while time.monotonic() - began < PLAN_WAIT_S:
+        page.wait_for_timeout(3_000)
+        _check_blocked(page)
+        if start.count() and start.first.is_visible():
+            return start.first
+        m = re.search(r"/app/([0-9a-f]{8,})", page.url or "")
+        chat = m.group(0) if m else chat
+        waited = time.monotonic() - began
+        if waited > 12 and not m and not page.locator("user-query").count():
+            print("[GeminiWeb] ↻ 對話不見了，重送一次")
+            return None
+        tail = _md_text(page)
+        if RESEARCH_LIMIT.search(tail or ""):
+            raise GeminiWebUnavailable(f"深度研究次數用完：{tail[:80]}", "research_quota")
+        if chat and time.monotonic() - reloaded > 60:
+            page.goto(f"https://gemini.google.com{chat}", wait_until="domcontentloaded", timeout=60_000)
+            reloaded = time.monotonic()
+    print(f"[GeminiWeb] ↻ {mode} 等了 {PLAN_WAIT_S} 秒沒有研究計畫")
+    stop = page.locator('button[aria-label*="停止"]')      # 不停掉的話它會在伺服器上一直跑，可能佔住名額
+    if stop.count() and stop.first.is_visible():
+        stop.first.click()
+        page.wait_for_timeout(1_500)
+    return None
+
+
+def _drive_research(page, prompt: str, mode: str, wait_s: int) -> dict:  # pragma: no cover - 要真的網頁，測試用假頁面
+    page.set_viewport_size({"width": 1380, "height": 950})
+    start = used = None
+    for used in _research_order(mode):
+        start = _send_and_wait_plan(page, prompt, used)
+        if start is not None:
+            break
+    _note_research_model(mode, start is not None, used)
+    if start is None:
+        raise GeminiWebUnavailable("每個模型都沒有出現研究計畫", "error")
+    start.click()
+    page.wait_for_timeout(4_000)
+    chat = re.search(r"/app/[0-9a-f]{8,}", page.url or "")
+    return _collect_report(page, chat.group(0) if chat else "", used, wait_s - 3 * PLAN_WAIT_S)
+
+
+def _drive_collect(page, chat: str, mode: str, wait_s: int) -> dict:  # pragma: no cover - 要真的網頁
+    if not re.fullmatch(r"/app/[0-9a-f]{8,}", chat):
+        raise GeminiWebUnavailable(f"不是對話網址：{chat[:40]}", "error")
+    page.set_viewport_size({"width": 1380, "height": 950})
+    _open_chat(page, chat)
+    return _collect_report(page, chat, "（接續上次）", wait_s)
+
+
+def _open_chat(page, chat: str) -> None:
+    page.goto(f"https://gemini.google.com{chat}", wait_until="domcontentloaded", timeout=60_000)
+    _check_blocked(page)
+    page.wait_for_timeout(5_000)
+    chip = page.locator("immersive-entry-chip")               # 報告做好後要點一下那張卡片，面板才會打開
+    if chip.count() and not page.locator(SEL_PANEL).count():
+        chip.last.click(timeout=8_000)
+        page.wait_for_timeout(2_000)
+
+
+def _collect_report(page, chat: str, used: str, wait_s: int) -> dict:
+    deadline, last, stable, reloaded = time.monotonic() + max(wait_s, 60), -1, 0, time.monotonic()
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(6_000)
+        _check_blocked(page)
+        panel = page.locator(SEL_PANEL)
+        if not page.evaluate(JS_STOP_VISIBLE) and panel.count():
+            text = panel.first.inner_text() or ""
+            stable = stable + 1 if len(text) == last and len(text) > 2_000 else 0
+            last = len(text)
+            if stable >= 1:
+                return {"text": text, "html": panel.first.evaluate("e => e.outerHTML"), "model": used}
+        if chat and time.monotonic() - reloaded > 180:        # 畫面會卡住：每 3 分鐘重新整理一次
+            _open_chat(page, chat)
+            reloaded = time.monotonic()
+    raise GeminiWebUnavailable(f"深度研究等了 {int(wait_s)} 秒還沒好，下次再回來收", "pending" if chat else "error", chat)
