@@ -335,11 +335,35 @@ def _run_collect(chat: str, mode: str, wait_s: int) -> dict:
     return _with_page(_drive_collect, chat, mode, wait_s)
 
 
+def _connect(p):
+    """連上專用 Chrome。視窗被關光、行程還活著的時候，連得上埠卻開不了分頁；重開一次就好。
+
+    2026-12-22 晚上遇到，當時只會暫停一小時，那一小時的稿子和深度研究都做不了。"""
+    link = lambda: p.chromium.connect_over_cdp(f"http://127.0.0.1:{PORT}", timeout=30_000)      # noqa: E731
+    try:
+        return link()
+    except Exception as exc:
+        if "context management is not supported" not in str(exc):
+            raise
+    print("[GeminiWeb] ↻ 專用 Chrome 沒有視窗了，重開再連一次")
+    for pid in _chrome_pids(port_only=True):                 # 只關程式自己開的，主編手動開的不動
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    for _ in range(20):
+        if not _port_up() and not _chrome_pids(port_only=True):
+            break
+        time.sleep(1)
+    _ensure_chrome()
+    return link()
+
+
 def _with_page(drive, prompt: str, mode: str, wait_s: int):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{PORT}", timeout=30_000)
+        browser = _connect(p)
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = ctx.new_page()
         try:

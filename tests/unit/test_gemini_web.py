@@ -669,3 +669,29 @@ def test_after_neon_fails_hydrogen_goes_first_for_a_week(monkeypatch, tmp_path):
     assert g._research_order("Neon", now + timedelta(days=7)) == ["Neon", "Neon", "氦"]
     g._note_research_model("Neon", True, "Neon", now + timedelta(days=7))  # Neon 好了：清掉紀錄
     assert not (tmp_path / "m.json").exists()
+
+
+def test_a_windowless_chrome_is_restarted_once(monkeypatch):
+    """2026-12-22 晚上：視窗被關光、行程還在，連得上卻開不了分頁，結果暫停了一小時。"""
+    from types import SimpleNamespace
+    log, up = [], [True]
+
+    def connect(url, timeout):
+        log.append("connect")
+        if log.count("connect") == 1:
+            raise RuntimeError("Protocol error (Browser.setDownloadBehavior): Browser context management is not supported.")
+        return "browser"
+    p = SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=connect))
+    monkeypatch.setattr(gw, "_chrome_pids", lambda port_only=False: [111] if up[0] else [])
+    monkeypatch.setattr(gw, "_port_up", lambda: up[0])
+    monkeypatch.setattr(gw.os, "kill", lambda pid, sig: (log.append(f"kill {pid}"), up.__setitem__(0, False)))
+    monkeypatch.setattr(gw, "_ensure_chrome", lambda: log.append("open"))
+    monkeypatch.setattr(gw.time, "sleep", lambda s: None)
+    assert gw._connect(p) == "browser" and log == ["connect", "kill 111", "open", "connect"]
+
+    def refused(url, timeout):
+        raise RuntimeError("ECONNREFUSED")
+    log.clear()
+    with pytest.raises(RuntimeError, match="ECONNREFUSED"):
+        gw._connect(SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=refused)))
+    assert log == []
