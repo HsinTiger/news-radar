@@ -56,3 +56,14 @@ def test_labels_are_never_cut_off(tmp_path):
         plt.close = close
     assert len(seen) == 6 and all(b.x0 >= 0 and b.x1 <= 1456 for _, b in seen), [(t, b.x0, b.x1) for t, b in seen]
     assert charts.fits(spec) and not charts.fits({**spec, "names": ["基金總報酬" * 9, "投資人"]})
+
+
+def test_flat_lines_and_overlapping_words_are_refused():
+    """2026-12-23 時事文試寫：房貸利率那張是一條平線，線尾還標了兩次數字疊在一起。"""
+    flat = {"type": "lines", "title": "利率", "note": NOTE, "x": list("abcd"), "fmt": "{:.3f}%", "series": [{"name": "新承做房貸利率", "y": [2.313, 2.32, 2.312, 2.357], "hi": 1}]}
+    assert any("平線" in b for b in charts.check_spec(flat))
+    rising = {**flat, "series": [{"name": "新承做房貸利率", "y": [1.35, 1.63, 2.08, 2.357], "hi": 1}], "marks": [{"i": 3, "text": "2.357%"}]}
+    assert charts.check_spec(rising) == [] and charts.fits(rising)                          # 線尾的重複標示自動略過
+    tower = {"type": "columns", "title": "同高的兩根", "note": NOTE, "x": list("abcd"), "y": [5, 9, 9, 3]}
+    wide = [{"i": i, "text": "很長很長的說明一二三四五六七八九十"} for i in (1, 2)]
+    assert charts.fits({**tower, "marks": wide[:1]}) and not charts.fits({**tower, "marks": wide})

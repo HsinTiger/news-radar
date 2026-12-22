@@ -111,6 +111,7 @@ def test_misread_keeps_only_real_sentences_with_numbers():
 @pytest.mark.parametrize("source, item, name", [
     ("品傳媒（", "2026年10月、台灣、五大銀行新承做購屋貸款利率（年息，新聞轉引央行）", "央行"), ("工商時報（", "住宅貸款逾放比〔新聞轉引金管會統計；專項口徑〕", "金管會"),
     ("Morningstar（", "ETF 年化投資人報酬（ Mind the Gap 2026年版）", "Morningstar"), ("中央社（", "家庭儲蓄率〔口徑同上〕", "中央社"),
+    ("法律科技網站（引用全國法規資料庫）", "信用卡循環利率上限", "全國法規資料庫"), ("鉅亨網轉引央行附表）", "房貸利率", "央行附表"), ("內政部《住宅資訊統計彙報》", "x", "內政部《住宅資訊統計彙報》"),
 ])
 def test_origin_reads_the_item_and_never_leaves_half_a_bracket(source, item, name):
     assert rp.origin(source, item) == name

@@ -204,9 +204,12 @@ def origin(source: str, item: str = "") -> str:
 
     讀者要知道的是誰統計的，不是我們在哪個網站看到的（2026-12-22 樣稿出現「Content Platform 引述 PwC」）。"""
     first = re.split(r"[；;]", source or "")[0]
-    said = None if re.search(r"引述|轉引|轉載", first) else re.search(r"(?:轉引|引述)\s*([\u4e00-\u9fffA-Za-z0-9]{2,12}?)(?=統計|金融指標|資料|調查|報告|[；;，,〕）)]|$)", item or "")
-    tail = said[1] if said else re.split(r"轉引述?|引述|轉載自?", first)[-1]
-    clean = lambda t: re.sub(r"[(（\s]+$", "", re.sub(r"[(（]\s*[)）]", "", t)).strip()            # noqa: E731
+    said = None if re.search(r"引述|轉引|轉載|引用", first) else re.search(r"(?:轉引|引述)\s*([\u4e00-\u9fffA-Za-z0-9]{2,12}?)(?=統計|金融指標|資料|調查|報告|[；;，,〕）)]|$)", item or "")
+    tail = said[1] if said else re.split(r"轉引述?|引述|轉載自?|引用", first)[-1]
+
+    def clean(t: str) -> str:
+        t = re.sub(r"[(（\s]+$", "", re.sub(r"[(（]\s*[)）]", "", t)).strip()
+        return t.rstrip("）) ") if len(re.findall("[）)]", t)) > len(re.findall("[（(]", t)) else t          # 「央行附表）」這種只剩一半的括號
     return clean(tail) or clean(source or "")
 
 

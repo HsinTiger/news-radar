@@ -641,7 +641,7 @@ def _references(rows: list[dict], text: str, spark: dict | None, hook: dict | No
         if r["url"] not in seen and nums & research_pack._nums(text):
             seen.add(r["url"])
             name = research_pack.origin(r["source"], r["item"]) or r["item"]
-            relay = "（轉引）" if re.search("引述|轉引|轉載", f"{r['source']}{r['item']}") else ""
+            relay = "（轉引）" if re.search("引述|轉引|轉載|引用", f"{r['source']}{r['item']}") else ""
             used.append(f"[{re.sub(r'[][]', '', name)[:60]}{relay}]({r['url']})")
     link = (spark or {}).get("source_url") or (spark or {}).get("url")
     if link:

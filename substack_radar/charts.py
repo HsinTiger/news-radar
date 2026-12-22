@@ -54,6 +54,10 @@ def check_spec(spec: dict) -> list[str]:
         ys = [spec.get("y") or []] if t == "columns" else [s.get("y") or [] for s in spec.get("series") or []]
         if n < 4 or not ys or any(len(y) != n for y in ys):
             bad.append("資料點不夠，或跟標籤數對不上")
+        else:
+            nums = [v for y in ys for v in y if isinstance(v, (int, float))]
+            if nums and max(nums) > 0 and (max(nums) - min(nums)) / max(nums) < .08:
+                bad.append("數字幾乎沒有變化，畫出來是一條平線，換一組數據")
     return bad
 
 
@@ -70,6 +74,10 @@ def _fit(fig, ax) -> None:
         boxes = [t.get_window_extent(fig.canvas.get_renderer()) for t in ax.texts if t.get_text()]
         left, right = min((b.x0 for b in boxes), default=W / 2), max((b.x1 for b in boxes), default=W / 2)
         if left >= 10 and right <= W - 10:
+            for i, a in enumerate(boxes):
+                for b in boxes[i + 1:]:
+                    if min(a.x1, b.x1) - max(a.x0, b.x0) > 4 and min(a.y1, b.y1) - max(a.y0, b.y0) > 4:
+                        raise TooWide("圖上的字疊在一起，減少標示或縮短標籤")
             return
         lo, hi = ax.get_xlim()
         ax.set_xlim(lo - (hi - lo) * .06 * (left < 10), hi + (hi - lo) * .06 * (right > W - 10))
@@ -155,6 +163,8 @@ def render(spec: dict, out_path: Path) -> Path:
                     ref = s["y"]
             ax.set_ylim(lo, top_y + (top_y - lo) * .2)
         for m in spec.get("marks") or []:
+            if t == "lines" and any(m["i"] == max(i for i, v in enumerate(s["y"]) if v is not None) for s in spec["series"]):
+                continue                                 # 線尾已經標了名稱和數值，再標一次會疊在一起
             v = ref[m["i"]]; right = m["i"] > n * .72
             ax.annotate(m["text"], (m["i"], v), xytext=(0, 16), textcoords="offset points", fontproperties=f(26, True), color=INK,
                         ha="right" if right else "left" if m["i"] < n * .2 else "center", va="bottom", linespacing=1.25)
