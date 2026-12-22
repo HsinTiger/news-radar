@@ -1,6 +1,7 @@
 """自己審題的文章發粉專（2026-12-22）：作者自己的觀點、不提節目；發文當天 20:30，文章上線了才貼。"""
 import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -98,3 +99,96 @@ def test_the_desk_only_queues_its_own_articles(tmp_path):
     def broken(folder, day):
         raise OSError("斷線")
     assert essay_desk._facebook(MON, queue=broken, flagship_path=f) == "failed"
+
+
+# ---------- 排版永遠不能讓貼文不發（信哥 2026-12-23：FB 似乎一直過不了檢查） ----------
+
+ARTICLE = "拉姆齊 28 歲破產，隔年收入只剩 6,000 美元。調查說 89% 不是靠遺產致富。千萬房貸一年多繳 7725 元。"
+LONG = dict(hook="慢速複利到底還救不救得了你／嗎？", point="89% 的百萬富翁／不是靠遺產", figure="89%", post=POST)
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "cover.png").write_bytes(b"x")
+    return tmp_path
+
+
+def _cand(folder):
+    from datetime import datetime
+    return fb.Candidate(folder=folder, meta={"mode": "morning", "source": {}}, created_at=datetime.now(), column="Hsin選觀點", headline="慢速複利還救得了你嗎？", key="k", draft_id="1")
+
+
+def test_repeated_figure_is_dropped_without_asking_anyone(folder):
+    piece = fb.Piece(hook="慢慢來／還來得及嗎？", point="89% 的百萬富翁／不是靠遺產", figure="89%", post=POST)
+    assert fb.settle_cards(piece, ARTICLE, _cand(folder), folder, ask=lambda p: pytest.fail("不必問")) == ["fb_card1.png", "fb_card2.png"]
+    assert piece.figure == "" and (folder / "fb_card2.png").exists()
+
+
+def test_the_real_failure_gets_shorter_words_that_fit(folder):
+    asked = []
+    options = [{"hook": "這一行還是太長了放不進去／嗎？", "point": "x", "figure": ""}, {"hook": "慢速複利／還救得了你？", "point": "起跑線不同／紀律換到的／不是同一個終點", "figure": "89%"}]
+    piece = fb.Piece(**LONG)
+    got = fb.settle_cards(piece, ARTICLE, _cand(folder), folder, ask=lambda p: asked.append(p) or json.dumps(options, ensure_ascii=False))
+    assert got == ["fb_card1.png", "fb_card2.png"] and piece.hook == "慢速複利／還救得了你？" and piece.figure == "89%"
+    assert len(asked) == 1 and "鉤子有一行" in asked[0] and piece.post == POST
+
+
+def test_cover_image_is_the_last_resort_and_the_post_still_goes_out(folder):
+    def broken(p):
+        raise OSError("模型都掛了")
+    for ask in (broken, lambda p: "壞掉", lambda p: json.dumps([{"hook": "數字不在文章裡 77%", "point": "a／b", "figure": ""}], ensure_ascii=False)):
+        assert fb.settle_cards(fb.Piece(**LONG), ARTICLE, _cand(folder), folder, ask=ask) == ["cover.png"]
+
+
+def test_sentences_with_unknown_numbers_are_cut_as_a_last_resort():
+    bad = POST.replace("我第一個念頭也是", "35 歲以下淨值 135720 美元。我第一個念頭也是")
+    out = fb.rescue_post(bad, ARTICLE)
+    assert "135720" not in out and "我第一個念頭也是" in out and "7725" in out and "\n\n" in out
+    assert fb.rescue_post("只有 135720 一句。", ARTICLE) == "只有 135720 一句。"                                      # 拿掉就太短：不硬來
+
+
+def _submission(tmp_path, monkeypatch):
+    d = tmp_path / "2026-12-22" / "morning_複利"
+    d.mkdir(parents=True)
+    (d / "metadata.json").write_text(json.dumps({"title": "慢速複利還救得了你嗎？｜Hsin選觀點", "subtitle": "s", "mode": "morning", "substack_draft_id": "9", "source": {"id": "a"}, "audit_warnings": []}), encoding="utf-8")
+    (d / "Article_Full.md").write_text(ARTICLE, encoding="utf-8")
+    (d / "cover.png").write_bytes(b"x")
+    monkeypatch.setattr(fb, "DRAFTS_DIR", tmp_path)
+    monkeypatch.setattr(fb, "LEDGER_PATH", tmp_path / ".fb_posted.json")
+    monkeypatch.setattr(fb, "DAILY_PUBLISHED_PATH", tmp_path / ".daily.json")
+    monkeypatch.setattr(fb, "source_info", lambda c: fb.SourceInfo())
+    mail = []
+    monkeypatch.setattr(fb, "_notify_fb", mail.append)
+    import dotenv
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("FB_FOLLOW_LIVE", "1")
+    return d, mail
+
+
+def test_a_submission_survives_a_bad_first_version_and_long_card_words(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    d, mail = _submission(tmp_path, monkeypatch)
+    versions = [fb.Piece(**{**LONG, "post": POST.replace("7725", "32820")}), fb.Piece(**LONG)]
+    monkeypatch.setattr(fb, "_write", lambda p: (versions.pop(0), "m"))
+    monkeypatch.setattr(fb, "_ask", lambda p: "壞掉")
+    first = SimpleNamespace(fb_hook=LONG["hook"], fb_point=LONG["point"], fb_figure="89%", fb_post=POST.replace("7725", "135720"))
+    assert fb.post_with_draft(d, first, force=True, submission_ids=["s1"]) == "queued" and mail == [] and versions == []      # 改了兩次才過；圖卡用封面
+    assert json.loads((d / "fb_piece.json").read_text(encoding="utf-8"))["cards"] == ["cover.png"]
+    sent = []
+    monkeypatch.setattr(fb, "remote_status", lambda c, api=None: ("draft", None))
+    monkeypatch.setattr(fb, "_report_requested", lambda *a, **k: None)
+    monkeypatch.setattr(fb, "_publish_cards", lambda cards, text: sent.append(cards) or {"success": True, "id": "1"})
+    assert fb.post_scheduled("noon", date(2026, 12, 23)) == "posted" and [Path(c).name for c in sent[0]] == ["cover.png"]
+
+
+def test_temporary_facebook_errors_wait_for_the_next_slot_once(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    d, mail = _submission(tmp_path, monkeypatch)
+    ok = SimpleNamespace(fb_hook="慢慢來／還來得及嗎？", fb_point="起跑線不同／終點也不同", fb_figure="", fb_post=POST)
+    assert fb.post_with_draft(d, ok, force=True, submission_ids=["s1"]) == "queued"
+    monkeypatch.setattr(fb, "remote_status", lambda c, api=None: ("draft", None))
+    monkeypatch.setattr(fb, "_report_requested", lambda *a, **k: None)
+    monkeypatch.setattr(fb, "_publish_cards", lambda cards, text: {"success": False, "error": {"error": {"message": "x", "is_transient": True}}})
+    day = date(2026, 12, 23)
+    assert fb.post_scheduled("noon", day) == "retry" and mail == []
+    assert fb.post_scheduled("evening", day) == "failed" and len(mail) == 1                                          # 第二次還是不行才通知
