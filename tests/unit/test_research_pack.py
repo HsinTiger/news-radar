@@ -127,3 +127,9 @@ def test_ditto_rows_get_the_real_source():
     row = lambda src, v: f"<tr><td>項目</td><td>{v}</td><td>{src} https://s/{v}</td><td>「原文 {v}」</td></tr>"       # noqa: E731
     got = rp.parse_rows("<table>" + row("行政院主計總處（", 1) + row("同上（", 2) + row("同上", 3) + row("央行", 4) + "</table>")
     assert [r["source"] for r in got] == ["行政院主計總處", "行政院主計總處", "行政院主計總處", "央行"]
+
+
+def test_the_writer_never_sees_where_we_found_it():
+    r = {"item": "2026年10月、五大銀行新承做購屋貸款利率（年息，新聞轉引央行）〔口徑差異：不含續約〕", "value": "2.312%", "source": "房地王新聞（", "url": "u", "quote": "q", "check": "quote"}
+    line = rp._line(r)
+    assert "房地王" not in line and "轉引" not in line and "口徑差異：不含續約" in line and "｜央行｜" in line

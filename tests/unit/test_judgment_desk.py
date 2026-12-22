@@ -155,5 +155,6 @@ def test_a_chart_title_must_match_its_numbers():
     pair = {"type": "pairs", "title": "台灣都輸全球", "note": "來源：PwC 台灣", "after": 1, "names": ["台灣", "全球"], "items": [{"label": "甲", "a": 94, "b": 92}, {"label": "乙", "a": 38, "b": 52}]}
     say = lambda o: (lambda p: json.dumps(o, ensure_ascii=False))        # noqa: E731
     assert jd._honest_titles([pair], chat=say({"1": "台灣只有薪水那項輸給全球"}))[0]["title"] == "台灣只有薪水那項輸給全球"
+    assert jd._honest_titles([pair], chat=say({"1": "台灣只輸一項，圖裡也沒其他國家"}))[0]["title"] == "PwC 台灣的調查結果"              # 檢查員的評語不可以變成標題
     assert jd._honest_titles([pair], chat=say({"1": "台灣輸了 14 個百分點"}))[0]["title"] == "PwC 台灣的調查結果"                  # 自己算的數字不收
     assert jd._honest_titles([pair], chat=say({"1": "ok"})) == [pair] and jd._honest_titles([pair], chat=lambda p: "壞掉") == [pair]

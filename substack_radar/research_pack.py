@@ -210,8 +210,13 @@ def origin(source: str, item: str = "") -> str:
     return clean(tail) or clean(source or "")
 
 
+def _plain_item(item: str) -> str:
+    """給寫手看的項目名稱：拿掉「新聞轉引」「房市專文」這種我們在哪看到的備註，免得寫進文章；口徑差異留著。"""
+    return re.sub(r"[〔（(][^〔〕（）()]*(?:轉引|引述|新聞|專文|整理|媒體|網站)[^〔〕（）()]*[〕）)]", "", item).strip()
+
+
 def _line(r: dict) -> str:
-    return western_years(f"- {r['item']}｜{r['value']}｜{origin(r['source'], r['item'])}｜「{r['quote'][:220]}」（{r['url']}）")
+    return western_years(f"- {_plain_item(r['item'])}｜{r['value']}｜{origin(r['source'], r['item'])}｜「{r['quote'][:220]}」（{r['url']}）")
 
 
 def as_material(rows: list[dict]) -> str:

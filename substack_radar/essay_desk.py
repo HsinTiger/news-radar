@@ -59,6 +59,18 @@ RETELL = re.compile(r"影片|節目|訪談|專訪|來賓|主持人|講者|受訪
 
 # ---------- 1. 靈感 ----------
 
+def his_recordings(root: Path | None = None, limit: int = 6) -> list[str]:
+    """他投稿時用錄音講的想法（新到舊）。是他最沒修飾過的話，拿來抓方向。"""
+    from substack_radar import media_reader
+    base = Path(root) if root is not None else media_reader.MEDIA_REPO
+    try:
+        files = sorted(base.rglob("audio_transcript.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        said = [" ".join(p.read_text(encoding="utf-8").split()) for p in files[:limit]]
+    except OSError:
+        return []
+    return [x[:300] for x in said if len(x) >= 20 and "測試" not in x[:20]]
+
+
 def his_notes(rows: list[dict] | None = None) -> list[str]:
     """他投稿時順手寫的話（新到舊）。只當方向，不當引文。"""
     if rows is None:
@@ -379,6 +391,13 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
         keep.append(f"轉述：不可以提到「{m.group(0)}」，這要是他自己的研究")
     if re.search("轉引|引述", plain):
         keep.append(f"出處只講做統計的單位，不要寫「哪家媒體轉引／引述」{jd._where(plain, re.search('轉引|引述', plain).group(0))}")
+    site = re.search(r"[A-Za-z0-9-]{2,}\.(?:com|net|org|info|tw|io)(?![A-Za-z])", plain)
+    if site:
+        keep.append(f"不要寫網站名稱「{site.group(0)}」{jd._where(plain, site.group(0))}，只講是哪個單位統計的")
+    for sent in re.split(r"[。！？\n]", plain):
+        nums = re.findall(r"\d[\d,]*(?:\.\d+)?", re.sub(r"(?:19|20)\d\d ?年?(?: ?\d+ ?月)?(?: ?\d+ ?日)?|第 ?\d+ ?季", "", sent))
+        if len(nums) > 4:                                # 一句塞五個以上數字，讀完一個都記不住
+            keep.append(f"這句塞了 {len(nums)} 個數字，只留最關鍵的一兩個，其他的刪掉：「{sent.strip()[:46]}」")
     leak = BACKSTAGE.search(plain) or style_gate._PROCESS_LEAK.search(plain)
     if leak:
         keep.append(f"工作過程不要寫進文章{jd._where(plain, leak.group(0))}，整句拿掉")
@@ -665,6 +684,12 @@ def package(day: date, piece: dict, brief: dict, rows: list[dict], specs: list[d
 
 # ---------- 每晚準備、發文日排程 ----------
 
+def _recent_titles(day: date, days: int = 60) -> list[str]:
+    """這兩個月發過的文章標題（包括主編自己排的），免得審出一樣的題目。12-22 剛發完買房文，試寫又審出租房和買房。"""
+    first = (day - timedelta(days=days)).isoformat()
+    return [str(v.get("title") or "").split("｜")[0] for k, v in sorted(daily_publish._load_ledger().items()) if isinstance(v, dict) and v.get("post_url") and k[:10] >= first and v.get("title")]
+
+
 def next_date(day: date, flagship: dict) -> date | None:
     """明天起，第一個還沒排文章的發文日。"""
     return next((d for d in (day + timedelta(days=i) for i in range(1, 15)) if daily_publish.should_email(d) and not flagship.get(d.isoformat())), None)
@@ -702,6 +727,7 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
     if experiences_md is None:
         path = PRIVATE / "hsin_experiences.md"
         experiences_md = path.read_text(encoding="utf-8") if path.exists() else ""
+    recent = _recent_titles(day) if published is None else []
     if published is None:
         published = {v.get("folder") for v in daily_publish._load_ledger().values() if isinstance(v, dict) and v.get("post_url")}
     chat, audit_chat = chat or jd._default_chat, audit_chat or jd._default_audit_chat
@@ -719,10 +745,10 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
     briefs = state.setdefault("briefs", {}) if isinstance(state.get("briefs", {}), dict) else state.update(briefs={}) or state["briefs"]
     todo = briefs.get(kind) if isinstance(briefs.get(kind), dict) else None
     if not todo or todo.get("main") not in by_id or todo.get("nights", 0) >= NIGHTS_PER_BRIEF or todo.get("for") != due:
-        asked = [u.get("question") or "" for u in used] + [r.get("question") or "" for r in ready] + ([todo["question"]] if todo else [])
+        asked = recent + [u.get("question") or "" for u in used] + [r.get("question") or "" for r in ready] + ([todo["question"]] if todo else [])
         week = (pulse(day) if callable(pulse) else pulse or week_pulse.collect(day)) if kind == "timely" else {}
         pool = [] if kind == "timely" else sparks(day, drafts_dir=root, published=published, used=used + ready)
-        todo = make_brief(kind, slot, week, pool, notes if notes is not None else his_notes(), judgments, avail, asked, chat=chat)
+        todo = make_brief(kind, slot, week, pool, notes if notes is not None else [*his_recordings(), *his_notes()], judgments, avail, asked, chat=chat)
         if todo is None:
             return {"status": "no_brief"}
         todo.update({"day": day.isoformat(), "nights": 0, "for": due})

@@ -159,7 +159,8 @@ def test_bad_briefs_are_sent_back(change, word):
     (BODY[:700], "字數"), (BODY + "\n\n上個月我被主管叫去談。", "沒有依據"), (BODY.replace("## 第一個問題", "## 第一個問題：為什麼"), "冒號"),
     (BODY + "\n\n我原本以為這樣就好。\n\n我原本以為那樣就好。", "我原本以為"), (BODY + "\n\n看到這裡我愣了一下。", "罐頭情緒"),
     (BODY + "\n\n這一段沒有直接拿來對照的統計數字，但我覺得很清楚。", "工作過程"), (BODY + "\n\n我在提供的資料裡看到這件事。", "工作過程"),
-    (BODY + "\n\n品傳媒轉引央行統計，我看了一下。", "出處"),
+    (BODY + "\n\n品傳媒轉引央行統計，我看了一下。", "出處"), (BODY + "\n\nyuantatop.com整理的統計，我看了一下。", "網站名稱"),
+    (BODY + "\n\n指數是 41，季增 42%，年減 41%，基期 42，再看 41 倍。", "塞了 5 個數字"),
 ])
 def test_essay_gates(body, word):
     allowed = "41% 42%"
@@ -247,6 +248,27 @@ def test_references_list_only_what_the_text_really_uses():
     spark = {"title": "t", "source_title": "只著重有數據支持的論點\n重新撰寫我們的獨特視角", "source_url": "https://youtu.be/abc?si=xyz"}
     refs = ed._references(rows, "2025 年的調查裡，38% 覺得薪水有提升。", spark)
     assert refs == "1. [乙（轉引）](https://b)\n2. 題目的發想起點：[真正的片名](https://youtu.be/abc)"          # 他投稿時寫給我們的話不可以印出去
+
+
+def test_dates_do_not_count_as_numbers_in_a_sentence():
+    text = BODY + "\n\n央行在 2026 年 12 月 18 日把利率調到 41%，另一項是 42%。"
+    assert not [i for i in ed.check_essay("t", "s", text, allowed="41% 42%", judgment_text="") if "塞了" in i]
+
+
+def test_topics_already_published_are_not_asked_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(ed.daily_publish, "_load_ledger", lambda: {
+        "2026-12-22#主打": {"title": "我改變了對買房的看法｜Hsin選觀點", "post_url": "u"}, "2026-08-01": {"title": "很久以前的題目｜吹牛免稅", "post_url": "u"}, "2026-12-21": {"title": "沒發成的", "post_url": ""}})
+    log = []
+    r, _, _ = prep(tmp_path, published=None, chat=chat(log=log))
+    assert r["status"] == "ready" and "我改變了對買房的看法" in log[0] and "很久以前的題目" not in log[0] and "沒發成的" not in log[0]
+
+
+def test_his_recordings_shape_the_topic(tmp_path):
+    for name, text in (("a", "我必須說這是最需要的一句當頭棒喝，我也是受傷的其中一員。"), ("b", "測試錄音一二三四五六七八九十，聽得到嗎聽得到嗎"), ("c", "短")):
+        d = tmp_path / "2026" / "12" / name
+        d.mkdir(parents=True)
+        (d / "audio_transcript.md").write_text(text, encoding="utf-8")
+    assert ed.his_recordings(tmp_path) == ["我必須說這是最需要的一句當頭棒喝，我也是受傷的其中一員。"] and ed.his_recordings(tmp_path / "沒有") == []
 
 
 def test_two_drafts_and_the_better_one_wins():
