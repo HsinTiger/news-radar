@@ -377,6 +377,8 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
     m = RETELL.search(f"{title}\n{subtitle}\n{body}")
     if m:
         keep.append(f"轉述：不可以提到「{m.group(0)}」，這要是他自己的研究")
+    if re.search("轉引|引述", plain):
+        keep.append(f"出處只講做統計的單位，不要寫「哪家媒體轉引／引述」{jd._where(plain, re.search('轉引|引述', plain).group(0))}")
     leak = BACKSTAGE.search(plain) or style_gate._PROCESS_LEAK.search(plain)
     if leak:
         keep.append(f"工作過程不要寫進文章{jd._where(plain, leak.group(0))}，整句拿掉")
@@ -520,7 +522,7 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
         except Exception as exc:                         # noqa: BLE001
             issues = [f"呼叫模型失敗：{str(exc)[:100]}"]
             continue
-        title, subtitle, body = (fix_mainland_text(x)[0] for x in jd._parse_draft(str(raw or "")))
+        title, subtitle, body = (research_pack.western_years(fix_mainland_text(x)[0]) for x in jd._parse_draft(str(raw or "")))
         issues, draft = review((title, subtitle, plain_talk(body)))
         print(f"[EssayDesk] 第 {n} 版 {_cjk(draft[2])} 字：{'；'.join(issues)[:200] or '過關'}")
         if issues:
@@ -598,6 +600,18 @@ def _prune(body: str, sentences: list[str]) -> str:
 
 # ---------- 5. 打包 ----------
 
+def _video_title(url: str) -> str:
+    """影片真正的片名。不能用投稿的標題：主編常把想跟我說的話打在那一欄，2026-12-22 晚上就被印進參考來源。"""
+    import urllib.parse
+    import urllib.request
+    try:
+        q = "https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(url, safe="")
+        with urllib.request.urlopen(urllib.request.Request(q, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r:
+            return str(json.load(r).get("title") or "").strip()
+    except Exception:                                    # noqa: BLE001
+        return ""
+
+
 def _references(rows: list[dict], text: str, spark: dict | None, hook: dict | None = None) -> str:
     used, seen = [], set()
     if hook and hook.get("url"):
@@ -607,12 +621,14 @@ def _references(rows: list[dict], text: str, spark: dict | None, hook: dict | No
         nums = {n for n in research_pack._nums(r["value"]) if len(n) > 1 and not re.fullmatch(r"(?:19|20)\d\d", n)}       # 年份剛好一樣不算引用
         if r["url"] not in seen and nums & research_pack._nums(text):
             seen.add(r["url"])
-            name = research_pack.origin(r["source"]) or r["item"]
-            used.append(f"[{re.sub(r'[][]', '', name)[:60]}{'（轉引）' if re.search('引述|轉引|轉載', r['source'] or '') else ''}]({r['url']})")
+            name = research_pack.origin(r["source"], r["item"]) or r["item"]
+            relay = "（轉引）" if re.search("引述|轉引|轉載", f"{r['source']}{r['item']}") else ""
+            used.append(f"[{re.sub(r'[][]', '', name)[:60]}{relay}]({r['url']})")
     link = (spark or {}).get("source_url") or (spark or {}).get("url")
     if link:
         url = re.sub(r"[?&](?:si|utm_\w+)=[^&#]*", "", link)
-        used.append(f"題目的發想起點：[{re.sub(r'[][]', '', spark.get('source_title') or spark['title'])[:60]}]({url})")
+        title = spark["title"] if spark.get("url") else _video_title(url) or "一支影片"          # week_pulse 的標題就是片名；投稿的要去查
+        used.append(f"題目的發想起點：[{re.sub(r'[][]', '', ' '.join(title.split()))[:60]}]({url})")
     return "\n".join(f"{i}. {u}" for i, u in enumerate(used, 1))
 
 

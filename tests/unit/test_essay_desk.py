@@ -9,6 +9,12 @@ import pytest
 
 from substack_radar import essay_desk as ed
 
+
+@pytest.fixture(autouse=True)
+def _titles(monkeypatch):
+    monkeypatch.setattr(ed, "_video_title", lambda url: "真正的片名")
+
+
 TUE, MON, THU, FRI = date(2026, 12, 22), date(2026, 12, 28), date(2026, 12, 24), date(2026, 12, 25)
 LEDGER = {"beliefs": [{"id": f"B{i}", "topic": f"主題{i}", "question": "？", "history": [{"date": "2026-04-17", "quote": f"原話{i}", "stance": f"立場{i}"}]} for i in range(1, 6)]}
 PULSE = {"N": [{"id": "N1", "title": "央行升息半碼 千萬房貸族年多繳7725元", "source": "ETtoday 即時", "date": "2026-12-17", "url": "https://news/1", "outlets": 2}],
@@ -82,7 +88,7 @@ def test_video_content_never_reaches_the_writer(tmp_path):
     brief, essay = log[0], next(p for p in log if "【論證的階梯，照這個順序寫】" in p)
     assert "某支影片" in brief and "不要被影片帶偏" in brief and "某支影片" not in essay and "https://s/1" in essay
     art = (tmp_path / "drafts" / r["folder"] / "Article_Substack.md").read_text(encoding="utf-8")
-    assert "發想起點：[某支影片]" in art and "想法是我的，研究和文字跟 AI 一起整理" in art and "[主計總處1](https://s/1)" in art
+    assert "發想起點：[真正的片名]" in art and "發想起點：[某支影片]" not in art and "想法是我的，研究和文字跟 AI 一起整理" in art and "[主計總處1](https://s/1)" in art
     assert art.count("![") == 2 and "## 第一個問題\n\n![" not in art                      # 圖不貼在小標正下方
 
 
@@ -153,6 +159,7 @@ def test_bad_briefs_are_sent_back(change, word):
     (BODY[:700], "字數"), (BODY + "\n\n上個月我被主管叫去談。", "沒有依據"), (BODY.replace("## 第一個問題", "## 第一個問題：為什麼"), "冒號"),
     (BODY + "\n\n我原本以為這樣就好。\n\n我原本以為那樣就好。", "我原本以為"), (BODY + "\n\n看到這裡我愣了一下。", "罐頭情緒"),
     (BODY + "\n\n這一段沒有直接拿來對照的統計數字，但我覺得很清楚。", "工作過程"), (BODY + "\n\n我在提供的資料裡看到這件事。", "工作過程"),
+    (BODY + "\n\n品傳媒轉引央行統計，我看了一下。", "出處"),
 ])
 def test_essay_gates(body, word):
     allowed = "41% 42%"
@@ -237,8 +244,9 @@ def test_no_article_goes_out_when_the_audit_never_answers():
 
 def test_references_list_only_what_the_text_really_uses():
     rows = [{"item": "a", "value": "52%（較 2025 年增加）", "source": "甲", "url": "https://a", "check": "quote"}, {"item": "b", "value": "38%", "source": "某網站引述乙", "url": "https://b", "check": "quote"}]
-    refs = ed._references(rows, "2025 年的調查裡，38% 覺得薪水有提升。", {"title": "t", "source_title": "某支影片", "source_url": "https://youtu.be/abc?si=xyz"})
-    assert refs == "1. [乙（轉引）](https://b)\n2. 題目的發想起點：[某支影片](https://youtu.be/abc)"
+    spark = {"title": "t", "source_title": "只著重有數據支持的論點\n重新撰寫我們的獨特視角", "source_url": "https://youtu.be/abc?si=xyz"}
+    refs = ed._references(rows, "2025 年的調查裡，38% 覺得薪水有提升。", spark)
+    assert refs == "1. [乙（轉引）](https://b)\n2. 題目的發想起點：[真正的片名](https://youtu.be/abc)"          # 他投稿時寫給我們的話不可以印出去
 
 
 def test_two_drafts_and_the_better_one_wins():

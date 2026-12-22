@@ -35,3 +35,24 @@ def test_bad_specs_are_refused(bad, word, tmp_path):
 def test_wrapping_keeps_numbers_whole():
     out = charts._wrap("房價每年漲 1% 或 3% 時，買房那條會是 1,931 萬或 3,477 萬。", 12)
     assert "1,931" in out and "3,477" in out and "\n" in out and not any(x.startswith(("，", "。")) for x in out.split("\n"))
+
+
+def test_labels_are_never_cut_off(tmp_path):
+    """2026-12-22 晚上第一篇正式稿：右邊的 8.2% 和 8.5% 被切掉一半。"""
+    import matplotlib.pyplot as plt
+    spec = {"type": "pairs", "title": "加密貨幣 ETF 年化賺 8.5%，投資人卻倒賠 5.8%", "unit": "年化報酬率（%）", "names": ["基金總報酬", "投資人報酬"], "fmt": "{:.1f}%", "note": NOTE,
+            "items": [{"label": "美國基金與 ETF（2015–2024）", "a": 8.2, "b": 7.0}, {"label": "加密貨幣 ETF（2024–2026/6）", "a": 8.5, "b": -5.8}]}
+    seen = []
+    close = plt.close
+
+    def spy(fig):
+        r = fig.canvas.get_renderer()
+        seen.extend((t.get_text(), t.get_window_extent(r)) for ax in fig.axes for t in ax.texts)
+        close(fig)
+    plt.close = spy
+    try:
+        charts.render(spec, tmp_path / "x.png")
+    finally:
+        plt.close = close
+    assert len(seen) == 6 and all(b.x0 >= 0 and b.x1 <= 1456 for _, b in seen), [(t, b.x0, b.x1) for t, b in seen]
+    assert charts.fits(spec) and not charts.fits({**spec, "names": ["基金總報酬" * 9, "投資人"]})

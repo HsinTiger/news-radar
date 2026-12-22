@@ -788,6 +788,8 @@ def chart_specs(piece: dict, item: dict, *, chat, tries: int = 3) -> list[dict]:
             if not after_ok:
                 errs.append(f"after 必須是 1 到 {max_after} 的整數（目前 {after_raw!r}）")
 
+            if not errs and not charts.fits(spec):
+                errs.append("字太長，放不進圖裡，縮短項目名稱")
             if errs:
                 problems.append(f"第 {idx} 張：" + "；".join(errs))
                 continue

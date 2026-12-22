@@ -106,3 +106,24 @@ def test_misread_keeps_only_real_sentences_with_numbers():
     assert rp.misread(body, rows, chat=say({"wrong": [], "clash": [{**hit, **why}]})) == [hit]
     assert rp.misread(body, rows, chat=say({"wrong": [hit], "clash": []})) == []                       # 說不出會誤導成什麼：不退稿
     assert rp.misread(body, rows, chat=lambda p: "壞掉") is None and rp.misread(body, rows, chat=say([])) is None
+
+
+@pytest.mark.parametrize("source, item, name", [
+    ("品傳媒（", "2026年10月、台灣、五大銀行新承做購屋貸款利率（年息，新聞轉引央行）", "央行"), ("工商時報（", "住宅貸款逾放比〔新聞轉引金管會統計；專項口徑〕", "金管會"),
+    ("Morningstar（", "ETF 年化投資人報酬（ Mind the Gap 2026年版）", "Morningstar"), ("中央社（", "家庭儲蓄率〔口徑同上〕", "中央社"),
+])
+def test_origin_reads_the_item_and_never_leaves_half_a_bracket(source, item, name):
+    assert rp.origin(source, item) == name
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("內政部 115 年第 1 季的統計", "內政部 2026 年第 1 季的統計"), ("民國113年", "2024年"), ("108–114年的中位數", "2019–2025年的中位數"), ("過去 100 年", "過去 100 年"), ("2115 年", "2115 年"), ("漲了 1.115 年", "漲了 1.115 年"),
+])
+def test_calendar_years_are_never_mixed(raw, want):
+    assert rp.western_years(raw) == want
+
+
+def test_ditto_rows_get_the_real_source():
+    row = lambda src, v: f"<tr><td>項目</td><td>{v}</td><td>{src} https://s/{v}</td><td>「原文 {v}」</td></tr>"       # noqa: E731
+    got = rp.parse_rows("<table>" + row("行政院主計總處（", 1) + row("同上（", 2) + row("同上", 3) + row("央行", 4) + "</table>")
+    assert [r["source"] for r in got] == ["行政院主計總處", "行政院主計總處", "行政院主計總處", "央行"]

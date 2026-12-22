@@ -57,6 +57,36 @@ def check_spec(spec: dict) -> list[str]:
     return bad
 
 
+class TooWide(ValueError):
+    """字放不進圖裡。"""
+
+
+def _fit(fig, ax) -> None:
+    """圖上的字不可以被切掉：量每個字的位置，超出畫布就把座標範圍往外放。
+
+    2026-12-22 晚上第一篇正式稿，成對比較那張右邊的「8.2%」「8.5%」被切掉一半。"""
+    for _ in range(14):
+        fig.canvas.draw()
+        boxes = [t.get_window_extent(fig.canvas.get_renderer()) for t in ax.texts if t.get_text()]
+        left, right = min((b.x0 for b in boxes), default=W / 2), max((b.x1 for b in boxes), default=W / 2)
+        if left >= 10 and right <= W - 10:
+            return
+        lo, hi = ax.get_xlim()
+        ax.set_xlim(lo - (hi - lo) * .06 * (left < 10), hi + (hi - lo) * .06 * (right > W - 10))
+    raise TooWide("字太長，放不進圖裡，縮短標籤")
+
+
+def fits(spec: dict) -> bool:
+    """這張圖畫得出來、字也放得下嗎。"""
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            render(spec, Path(d) / "x.png")
+        return True
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 def render(spec: dict, out_path: Path) -> Path:
     bad = check_spec(spec)
     if bad:
@@ -97,7 +127,7 @@ def render(spec: dict, out_path: Path) -> Path:
             pad = (hi - lo) * .22; ax.set_xlim(lo - (pad * 1.35 if lo < 0 else 0), hi + pad); ax.set_ylim(len(items) * 3 + .3, -.2)
             for i, it in enumerate(items):
                 b = i * 3
-                ax.text(ax.get_xlim()[0], b + .42, it["label"], fontproperties=f(29, True), color=INK, va="center", zorder=6,
+                ax.text(0, b + .42, it["label"], fontproperties=f(29, True), color=INK, va="center", zorder=6, transform=ax.get_yaxis_transform(),
                         bbox=dict(facecolor="white", edgecolor="none", pad=5))
                 for k, (key, col) in enumerate((("a", BASE), ("b", HI))):
                     v = it[key]; yy = b + 1.12 + k * .78
@@ -137,6 +167,7 @@ def render(spec: dict, out_path: Path) -> Path:
         for sp in ax.spines.values():
             sp.set_visible(False)
         ax.set_xlim(-.8, n - .2)
+    _fit(fig, ax)
     out_path = Path(out_path); out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, facecolor="white"); plt.close(fig)
     return out_path
