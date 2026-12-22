@@ -9,9 +9,12 @@ import pytest
 
 from substack_radar import essay_desk as ed
 
-TUE, MON, THU = date(2026, 12, 22), date(2026, 12, 28), date(2026, 12, 24)
+TUE, MON, THU, FRI = date(2026, 12, 22), date(2026, 12, 28), date(2026, 12, 24), date(2026, 12, 25)
 LEDGER = {"beliefs": [{"id": f"B{i}", "topic": f"主題{i}", "question": "？", "history": [{"date": "2026-04-17", "quote": f"原話{i}", "stance": f"立場{i}"}]} for i in range(1, 6)]}
-BRIEF = {"candidates": ["a"], "why": "w", "spark": "P1", "main": "B1", "support": "B2", "question": "我做得更快，為什麼還是加不了薪？", "thesis": "先把題目定義對的人才有籌碼",
+PULSE = {"N": [{"id": "N1", "title": "央行升息半碼 千萬房貸族年多繳7725元", "source": "ETtoday 即時", "date": "2026-12-17", "url": "https://news/1", "outlets": 2}],
+         "P": [{"id": "P1", "title": "尾牙辦在外縣市的交通車費用", "source": "PTT科技工作板", "date": "2026-12-22", "url": ""}],
+         "V": [{"id": "V1", "title": "The Most Exhausting Year On Wall Street", "source": "Prof G", "date": "2026-12-21", "url": "https://youtu.be/v1"}]}
+BRIEF = {"candidates": ["a"], "why": "w", "spark": "S1", "wallet": "每個月薪水單上的那個數字", "gap": "大媒體寫企業調薪，我們問做更快到底換到什麼", "main": "B1", "support": "B2", "question": "我做得更快，為什麼還是加不了薪？", "thesis": "先把題目定義對的人才有籌碼",
          "insight": "初稿越便宜，返工越貴", "outline": [{"head": f"第{x}個問題", "claim": "主張", "need": "台灣數據"} for x in "一二三"], "counter": "基層沒有權力重訂需求", "counter_need": "考績數據"}
 ROWS = [{"item": f"2025年第{i}項", "value": f"{40 + i}%", "source": f"主計總處{i}", "url": f"https://s/{i}", "quote": f"比例為{40 + i}%", "check": "quote"} for i in range(1, 8)]
 # 每段都不一樣（閘門會擋「同樣的話講太多次」）；只用不會撞到禁用詞的字
@@ -30,6 +33,8 @@ def chat(overrides=None, log=None, matches=None):
     def f(p):
         if log is not None:
             log.append(p)
+        if "最清楚他說過什麼" in p:
+            return '{"conflict":false}'
         if "審題編輯" in p:
             return json.dumps({**BRIEF, **(overrides or {})}, ensure_ascii=False)
         if "論證階梯，和一張核對過的數據表" in p:
@@ -40,9 +45,11 @@ def chat(overrides=None, log=None, matches=None):
     return f
 
 
-def checker(experience="[]", numbers='{"wrong":[],"clash":[]}', weak=None):
+def checker(experience="[]", numbers='{"wrong":[],"clash":[]}', weak=None, stance='{"conflict":false}'):
     """查核用的模型：三種問題各回各的。"""
     def f(p):
+        if "最清楚他說過什麼" in p:
+            return stance
         if "不服氣的讀者" in p:
             return json.dumps({"weakest": weak or "", "answered": weak is None}, ensure_ascii=False)
         return numbers if "事實查核員" in p else experience
@@ -56,12 +63,12 @@ def spark_draft(root, name="舊稿", secret="黃仁勳在節目裡說了一段�
     (d / "Article_Substack.md").write_text(f"# x\n\n> 本篇根據：[某支影片](https://youtu.be/abc123XYZ_-)\n\n{secret}\n", encoding="utf-8")
 
 
-def prep(tmp_path, day=TUE, **kw):
+def prep(tmp_path, day=FRI, **kw):
     root = tmp_path / "drafts"
     spark_draft(root)
     pushed = []
     args = dict(live=True, state_path=tmp_path / "s.json", drafts_dir=root, published=set(), ledger=LEDGER, experiences_md="", notes=["不要被影片帶偏"], chat=chat(), write_chat=chat(),
-                audit_chat=checker(), research=lambda b: {"rows": ROWS}, cover=lambda t, s, d: None, push=lambda a, t, s, c: pushed.append(t) or 900 + len(pushed),
+                audit_chat=checker(), research=lambda b: {"rows": ROWS}, cover=lambda t, s, d: None, pulse=PULSE, flagship_path=tmp_path / "f.json", push=lambda a, t, s, c: pushed.append(t) or 900 + len(pushed),
                 render=lambda spec, path: Path(path).write_bytes(b"x") and Path(path))
     args.update(kw)
     return ed.prepare(day, **args), pushed, tmp_path / "s.json"
@@ -69,8 +76,8 @@ def prep(tmp_path, day=TUE, **kw):
 
 def test_video_content_never_reaches_the_writer(tmp_path):
     log = []
-    r, pushed, sp = prep(tmp_path, chat=chat(log=log), write_chat=chat(log=log))
-    assert r["status"] == "ready" and pushed == ["做得快卻加不了薪｜Hsin選觀點"] and r["slot"] == "work"
+    r, pushed, sp = prep(tmp_path, day=FRI, chat=chat(log=log), write_chat=chat(log=log))
+    assert r["status"] == "ready" and pushed == ["做得快卻加不了薪｜Hsin選觀點"] and (r["slot"], r["kind"]) == ("money", "backup")
     assert not any("秘密內容" in p for p in log)                                       # 影片內容任何一步都看不到
     brief, essay = log[0], next(p for p in log if "【論證的階梯，照這個順序寫】" in p)
     assert "某支影片" in brief and "不要被影片帶偏" in brief and "某支影片" not in essay and "https://s/1" in essay
@@ -79,11 +86,38 @@ def test_video_content_never_reaches_the_writer(tmp_path):
     assert art.count("![") == 2 and "## 第一個問題\n\n![" not in art                      # 圖不貼在小標正下方
 
 
-def test_two_pieces_are_kept_ready_with_different_slots(tmp_path):
-    a = prep(tmp_path)[0]
-    b = prep(tmp_path, chat=chat({"question": "我該先存錢還是先投資？", "main": "B3", "support": None}))[0]
-    c, pushed, _ = prep(tmp_path)
-    assert (a["slot"], b["slot"], c["status"]) == ("work", "money", "enough") and pushed == []
+TIMELY = {"hook": {"id": "N1", "what": "央行升息半碼，千萬房貸一年多繳七千多"}, "spark": "V1"}
+SAT, WED = date(2026, 12, 26), date(2026, 12, 23)
+
+
+@pytest.mark.parametrize("day, ready, want", [
+    (TUE, [], ("timely", "work", "2026-12-24")), (TUE, [{"for": "2026-12-24", "kind": "timely"}, {"kind": "backup"}], None),
+    (date(2026, 12, 25), [], ("backup", "money", "")), (date(2026, 12, 25), [{"kind": "backup"}], None), (SAT, [{"kind": "backup"}], ("timely", "money", "2026-12-28")),
+])
+def test_timely_pieces_are_written_right_before_they_go_out(day, ready, want):
+    assert ed.plan(day, ready, {}) == want
+    assert ed.plan(TUE, [{"kind": "backup"}], {"2026-12-24": {"approved": True}}) is None                       # 那天已經排好了
+    assert ed.plan(MON, [], {}, target=MON) == ("timely", "money", "2026-12-28")                                # 當天沒稿：馬上補寫
+
+
+def test_a_timely_piece_starts_from_something_that_happened_this_week(tmp_path):
+    log = []
+    r, pushed, sp = prep(tmp_path, day=TUE, chat=chat(TIMELY, log, {"hook": [], "1": ["R1", "R2"], "2": ["R3"], "3": ["R4"], "counter": ["R5"]}), write_chat=chat(log=log))
+    assert (r["status"], r["kind"], r["for"]) == ("ready", "timely", "2026-12-24")
+    brief, essay = log[0], next(p for p in log if "【論證的階梯，照這個順序寫】" in p)
+    assert "央行升息半碼 千萬房貸族年多繳7725元" in brief and "尾牙辦在外縣市" in brief and "Exhausting Year" in brief and "市井小民" in brief
+    assert "【這一週發生的事" in essay and "7725" in essay and "每個月薪水單上的那個數字" in essay and "Exhausting" not in essay and "某支影片" not in brief
+    art = (tmp_path / "drafts" / r["folder"] / "Article_Substack.md").read_text(encoding="utf-8")
+    assert "這一週的新聞：[央行升息半碼 千萬房貸族年多繳7725元（ETtoday）](https://news/1)" in art and "發想起點：[The Most Exhausting Year On Wall Street](https://youtu.be/v1)" in art
+    other = chat({"question": "我該先存錢還是先投資？", "main": "B3", "support": None})
+    assert prep(tmp_path, day=WED, chat=other)[0]["status"] == "ready" and prep(tmp_path, day=WED)[0]["status"] == "enough"          # 隔天只補後備，之後就不寫了
+
+
+def test_the_research_checks_the_news_itself_first():
+    from substack_radar import research_pack as rp
+    p = rp.brief_prompt({**BRIEF, "hook": {**PULSE["N"][0], "what": "央行升息半碼"}})
+    assert p.index("先查證這件事") < p.index("需要的數據") and "7725" in p and "每個月薪水單上的那個數字" in p
+    assert "先查證這件事" not in rp.brief_prompt(BRIEF)
 
 
 def test_unfinished_or_thin_research_keeps_the_same_brief(tmp_path):
@@ -92,22 +126,26 @@ def test_unfinished_or_thin_research_keeps_the_same_brief(tmp_path):
     assert r["status"] == "research_pending"
     r, pushed, _ = prep(tmp_path, chat=chat(log=asked), research=lambda b: {"rows": ROWS[:3]})
     assert r["status"] == "no_research" and pushed == [] and not any("審題編輯" in p for p in asked)       # 沿用同一個題目
-    assert json.loads(sp.read_text(encoding="utf-8"))["brief"]["nights"] == 1                             # 還在跑的那晚不算
+    assert json.loads(sp.read_text(encoding="utf-8"))["briefs"]["backup"]["nights"] == 1                             # 還在跑的那晚不算
     for _ in range(2):
         prep(tmp_path, research=lambda b: None)
     prep(tmp_path, chat=chat({"question": "換一題可以嗎？"}, asked), research=lambda b: None)
-    assert json.loads(sp.read_text(encoding="utf-8"))["brief"]["question"] == "換一題可以嗎？"              # 三晚都不行就換題
+    assert json.loads(sp.read_text(encoding="utf-8"))["briefs"]["backup"]["question"] == "換一題可以嗎？"              # 三晚都不行就換題
 
 
 @pytest.mark.parametrize("change, word", [
     ({"question": "這支影片在說什麼？"}, "影片"), ({"question": "沒有問號"}, "question"), ({"main": "B9"}, "main"), ({"support": "B1"}, "support"),
-    ({"outline": BRIEF["outline"][:2]}, "outline"), ({"thesis": ""}, "thesis"),
+    ({"outline": BRIEF["outline"][:2]}, "outline"), ({"thesis": ""}, "thesis"), ({"wallet": ""}, "wallet"), ({"gap": " "}, "gap"),
 ])
 def test_bad_briefs_are_sent_back(change, word):
     avail = {"main": ["B1"], "support": ["B1", "B2"]}
-    assert any(word in x for x in ed.check_brief({**BRIEF, **change}, [{}], avail))
-    assert ed.check_brief(dict(BRIEF), [{}], avail) == []
-    assert ed.check_brief(dict(BRIEF), [{}], avail, asked=[BRIEF["question"]])
+    assert any(word in x for x in ed.check_brief({**BRIEF, **change}, "backup", {}, [], avail))
+    assert ed.check_brief(dict(BRIEF), "backup", {}, [], avail) == []
+    assert ed.check_brief(dict(BRIEF), "backup", {}, [], avail, asked=[BRIEF["question"]])
+    good = {**BRIEF, **TIMELY}
+    assert ed.check_brief(good, "timely", PULSE, [], avail) == [] and good["hook"]["url"] == "https://news/1" and good["spark"]["title"].startswith("The Most")
+    for hook in (None, {"id": "V1", "what": "x"}, {"id": "N9", "what": "x"}, {"id": "N1", "what": ""}):                # 一定要是台灣這一週的事
+        assert any("hook" in x for x in ed.check_brief({**BRIEF, "hook": hook}, "timely", PULSE, [], avail))
 
 
 @pytest.mark.parametrize("body, word", [
@@ -287,6 +325,25 @@ def test_numbers_whose_meaning_drifted_are_fixed_or_removed():
     assert r["ok"] and "自己覺得有的是 41%" in r["body"] and len(prompts) == 2
 
 
+def test_nothing_goes_out_against_what_he_said():
+    """2026-12-22：他選「升息後閒錢照買 ETF」，審題卻寫成「閒錢先還房貸」。"""
+    asked = []
+
+    def model(p):
+        asked.append(p)
+        if "最清楚他說過什麼" in p:
+            return '{"conflict":true,"with":"B1","why":"他說照買，這篇寫先還房貸"}' if "先還房貸" in p.split("【這篇要用他的名義講的】")[-1] else '{"conflict":false}'
+        return json.dumps({**BRIEF, "thesis": "閒錢先還房貸比較穩" if len([x for x in asked if "審題編輯" in x]) == 1 else BRIEF["thesis"]}, ensure_ascii=False)
+    judgments = [{"id": "B1", "topic": "閒錢", "latest": "照買 ETF"}, {"id": "B2", "topic": "x", "latest": "y"}]
+    b = ed.make_brief("backup", "money", {}, [], [], judgments, {"main": ["B1"], "support": ["B1", "B2"]}, [], chat=model)
+    briefs = [p for p in asked if "審題編輯" in p]
+    assert b["thesis"] == BRIEF["thesis"] and len(briefs) == 2 and "他說照買，這篇寫先還房貸" in briefs[1]
+    main = {"id": "B1", "text": "照買"}
+    for stance, word in (('{"conflict":true,"with":"B1","why":"寫反了"}', "立場相反"), ("壞掉", "立場查核沒有回應")):
+        r = ed.write_essay(dict(BRIEF), main, None, MATCHED, chat=lambda p: ESSAY, audit_chat=checker(stance=stance), judgments=judgments, tries=3)
+        assert not r["ok"] and any(word in i for i in r["issues"])
+
+
 def test_his_past_views_are_told_without_exact_dates():
     text = "- 2026-04-17｜原話：瓶頸在驗收\n- 2026-12-16｜立場：改觀了\n2021 年高點"
     assert ed.spoken_dates(text, THU) == "- 以前｜原話：瓶頸在驗收\n- 最近｜立場：改觀了\n2021 年高點"
@@ -302,8 +359,8 @@ def state(tmp_path, ready):
     return dict(state_path=tmp_path / "s.json", flagship_path=tmp_path / "f.json")
 
 
-def item(i, slot):
-    return {"draft_id": str(i), "folder": f"f{i}", "title": f"t{i}", "slot": slot, "main": f"B{i}", "question": f"q{i}？"}
+def item(i, slot, **kw):
+    return {**kw, "draft_id": str(i), "folder": f"f{i}", "title": f"t{i}", "slot": slot, "main": f"B{i}", "question": f"q{i}？"}
 
 
 def test_schedule_prefers_the_days_slot_and_respects_deletion(tmp_path):
@@ -313,6 +370,17 @@ def test_schedule_prefers_the_days_slot_and_respects_deletion(tmp_path):
     assert r["status"] == "scheduled" and f["2026-12-28"]["draft_id"] == "3" and f["2026-12-28"]["replaces_regular"] is True
     assert [x["draft_id"] for x in s["ready"]] == ["1"] and {(u["draft_id"], u.get("vetoed", False)) for u in s["used"]} == {("2", True), ("3", False)}
     assert ed.schedule(MON, **kw)["status"] == "already_scheduled" and ed.schedule(TUE, **kw)["status"] == "not_today"
+
+
+def test_schedule_takes_the_timely_piece_and_drops_expired_ones(tmp_path):
+    old, now, spare = item(1, "money", kind="timely", **{"for": "2026-12-24"}), item(2, "money", kind="timely", **{"for": "2026-12-28"}), item(3, "money", kind="backup")
+    kw = state(tmp_path, [spare, old, now])
+    assert ed.schedule(MON, **kw)["draft_id"] == "2"
+    s = json.loads((tmp_path / "s.json").read_text())
+    assert [x["draft_id"] for x in s["ready"]] == ["3"] and any(x.get("stale") and x["question"] == "q1？" and "main" not in x for x in s["used"])
+    kw = state(tmp_path, [old, spare])
+    (tmp_path / "f.json").unlink()
+    assert ed.schedule(MON, **kw)["draft_id"] == "3"                                                              # 沒有當天的就用後備，過期的時事不發
 
 
 def test_schedule_never_overrides_the_editor_and_reports_empty(tmp_path):

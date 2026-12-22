@@ -270,7 +270,7 @@ then restore from the last verified Release asset if state corruption is proven.
 
 | 排程（launchd） | 時間 | 做什麼 |
 |---|---|---|
-| `com.hsin.news-radar.essay-desk` | 21:10 | 備稿：審題 → Deep Research → 回原網頁對帳 → 撰寫 → 畫圖 → 建 Substack 草稿。手上有兩篇就不做。週日順便補 Note 備用題庫 |
+| `com.hsin.news-radar.essay-desk` | 21:10 | 備稿。發文前兩晚寫時事文：從 `week_pulse`（這一週跟荷包有關的台灣新聞、PTT／Google 搜尋、國外節目標題）挑一件事審題；其他晚上補一篇不會過期的後備。流程：審題 → 對過他說過的立場 → Deep Research → 回原網頁對帳 → 撰寫 → 畫圖 → 建草稿。週日順便補 Note 備用題庫 |
 | 同上 | 10:40、14:10 | 發文日（週一、四）從備好的挑一篇，寫進 `.flagship.json`（`by=essay_desk`、`replaces_regular`）；沒有就當場補寫一篇 |
 | `com.hsin.news-radar.daily-publish` | 17:00 | 寄出當天那篇（`publish_replacement`）。同一天絕不寄兩封 |
 | `com.hsin.news-radar.daily-note` | 12:30 | Note 題目來源依序：短影音查證好的題目 → 每週題庫 → 新聞標題 |

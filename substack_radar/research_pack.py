@@ -52,11 +52,15 @@ def article_prompt(title: str, stance: str, angle: str = "", article: str = "") 
 def brief_prompt(brief: dict) -> str:
     """照審題結果去找數據（2026-12-22 主編：獨立審題；影片只是起點，所以這裡完全不提影片）。"""
     parts = "\n".join(f"{i}. {o['claim']}\n   需要的數據：{o['need']}" for i, o in enumerate(brief["outline"], 1))
+    hook = brief.get("hook") or {}
+    news = (f"\n先查證這件事（文章從它寫起）：{hook['what']}\n   線索：{hook['date']}，{hook['source']}，〈{hook['title']}〉\n"
+            "   需要：主管機關公告、公司聲明或官方統計的原始出處，日期、數字、影響到誰，至少兩筆。\n" if hook else "")
+    wallet = f"\n落到讀者身上：{brief['wallet']}（請找得到官方數字、能說明這件事對月薪四、五萬的人影響多少的資料）\n" if brief.get("wallet") else ""
     return f"""研究題目：{brief['question']}
 讀者：台灣二十五到四十歲、領薪水、想翻身的人。
 作者的主張：{brief['thesis']}
 作者注意到的矛盾：{brief.get('insight') or ''}
-
+{news}{wallet}
 文章會照這個順序論證，請替每一步找數據；找不到理想口徑就找最接近的，並在項目欄寫清楚口徑差在哪：
 {parts}
 
