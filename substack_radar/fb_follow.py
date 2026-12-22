@@ -1058,10 +1058,101 @@ MANUAL_COLUMN = "Hsin選觀點"   # 2026-10-18 由「主編精選」改名；舊
 DAILY_PUBLISHED_PATH = DRAFTS_DIR / ".daily_published.json"
 
 
+# 自己審題的文章（essay_desk）的寫法。FB_RULES 那套是「轉述國外節目、一定要點名來賓」，
+# 主編 2026-12-22 不要再當書記，所以定位、鐵則、結構重寫；AI 腔黑名單和圖卡規格沿用同一份。
+def _rule_block(title: str) -> str:
+    i = FB_RULES.index(title)
+    j = FB_RULES.find("\n\n【", i + 1)
+    return FB_RULES[i:] if j < 0 else FB_RULES[i:j]
+
+
+ESSAY_RULES = """【粉專定位】
+作者 Hsin 在台灣科技業當工程師，寫給領薪水、想翻身的人。這篇是他自己想的、自己查資料的觀點，不是整理別人的節目或報導。
+
+【口吻：像他本人在跟朋友講一件最近想了很久的事】
+- 口語、台灣用語、句子長短不一。用「我」，可以有一點自嘲，不說教、不喊單、不給任何買賣建議。
+
+""" + _rule_block("【不要寫出 AI 腔】") + """
+
+【鐵則】
+1. 只能用文章裡有的事實、數字、機構名。數字的意思也不能變：「覺得薪水有提升」不能寫成「薪水漲了」。
+2. 可以有看法，但不能捏造個人經歷：做過什麼、買賣賺賠、跟誰講過話、在哪裡，文章沒寫就不能寫。
+3. 不提節目、影片、來賓、訪談。
+4. 數字一律用阿拉伯數字。純文字：不用 markdown、不寫網址、不加 hashtag，系統會自己補。emoji 最多 2 個。
+
+【結構】讓人想點進文章，不是把文章講完
+- 開頭一兩句：讀者這幾天真的會碰到的那個瞬間，或那個他也問過自己的小問題。
+- 接著 3 到 5 個短段落，只講最有料的一個數字和一個轉折。每段一到兩句就換行，段落之間空一行。
+- 最後停在文章裡還沒講的那一點，具體點出來，但不給答案。不要寫「更多精彩內容請看全文」。
+- 全文 200 到 450 字。
+
+""" + _rule_block("【兩張圖卡】")
+ESSAY_SOURCE = "（作者自己審題、自己查資料寫的，沒有原始節目）"
+
+
+def queue_essay(folder: Path, day, *, write=None, audit=None, tries: int = 3) -> str:
+    """自己審題的文章，發文當天 20:30 發一則（文章 17:00 已經上線，直接附連結）。回 queued／held／posted。
+
+    信哥 2026-10-16：FB 發每天排程產出的每一篇。重複呼叫沒關係：排好或發過的不會再做一次。"""
+    folder = Path(folder).resolve()
+    rel = str(folder.relative_to(Path(DRAFTS_DIR).resolve()))
+    ledger = _load_ledger()
+    done = (ledger.get(rel) or {}).get("status")
+    if done in ("queued", "posted"):
+        return done
+    meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+    column, headline = split_column(meta.get("title", ""))
+    cand = Candidate(folder=folder, meta=meta, created_at=datetime.now(), column=column, headline=headline,
+                     key=_dedupe_key(meta, headline), draft_id=str(meta.get("substack_draft_id") or "") or None)
+    article = re.split(r"(?m)^---\s*$", (folder / "Article_Substack.md").read_text(encoding="utf-8"))[0]       # 參考來源不進貼文
+    article = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", article).strip()
+    piece, issues = None, []
+    for _ in range(tries):
+        feedback = "【上一版被退回，這些問題必須全部修掉】\n" + "\n".join(f"- {i}" for i in issues) if issues else ""
+        try:
+            piece, writer = (write or _write)(WRITER_PROMPT.format(page=PAGE_NAME, rules=ESSAY_RULES, title=headline, subtitle=meta.get("subtitle", ""),
+                                                                    article=article[:12000], feedback=feedback, source_block=ESSAY_SOURCE))
+        except Exception as exc:
+            issues = [f"寫手沒有回應：{str(exc)[:80]}"]
+            continue
+        issues = deterministic_issues(piece.post, article) + card_issues(piece, article, cand, folder)
+        told = re.search(r"節目|影片|來賓|訪談|[Pp]odcast", f"{piece.post} {piece.card_text}")
+        if told:
+            issues.append(f"提到「{told.group(0)}」。這是作者自己的觀點，不是轉述。")
+        if not issues:
+            try:
+                raw, _model = (audit or _audit)(AUDIT_PROMPT.format(article=article[:12000], post=piece.post, hook=piece.hook.replace("／", ""), point=piece.point.replace("／", ""),
+                                                                              figure=piece.figure, source_block=ESSAY_SOURCE), writer)
+                ok, found = _parse_audit(raw)
+                issues = [] if ok else (found or ["事實稽核沒過"])
+            except Exception as exc:
+                issues = [f"稽核沒有回應：{str(exc)[:80]}"]
+        if not issues:
+            break
+    base = {"key": cand.key, "draft_id": cand.draft_id, "column": column, "post_on": day.isoformat(), "slot": "evening",
+            "at": datetime.now().isoformat(timespec="seconds")}
+    ledger = _load_ledger()
+    if issues:
+        print("[FBFollow] 🛑 自己審題那篇的 FB 版沒過檢查，不發：" + "；".join(i[:80] for i in issues))
+        ledger[rel] = {**base, "status": "held", "issues": issues}
+        _save_ledger(ledger)
+        return "held"
+    (folder / "fb_piece.json").write_text(json.dumps({"hook": piece.hook, "point": piece.point, "figure": piece.figure, "post": piece.post},
+                                                     ensure_ascii=False, indent=2), encoding="utf-8")
+    ledger[rel] = {**base, "status": "queued", "ai_tells": ai_tells(piece.post)}
+    _save_ledger(ledger)
+    print(f"[FBFollow] 🗓️ 自己審題那篇的 FB 版備好了，{day} 20:30 發：{headline}")
+    return "queued"
+
+
+def _post_day(rel: str, entry: dict) -> str:
+    """哪一天貼。提前備好的文章看 post_on，其他看草稿資料夾的日期。"""
+    return entry.get("post_on") or rel[:10]
+
+
 def _queued_for(day, ledger: dict) -> list:
-    prefix = day.isoformat() + "/"
     return [rel for rel, e in sorted(ledger.items())
-            if e.get("status") == "queued" and rel.startswith(prefix)]
+            if e.get("status") == "queued" and _post_day(rel, e) == day.isoformat()]
 
 
 def _report_requested(entry: dict, status: str, *, url: str = "", detail: str = "") -> None:
@@ -1099,7 +1190,7 @@ def post_scheduled(slot: str, today=None) -> str:
     # 超過一天還沒貼的就不貼了（Mac 睡著錯過時段時，不要隔天一次倒出來）
     yesterday = today - timedelta(days=1)
     for rel, e in list(ledger.items()):
-        if e.get("status") == "queued" and rel[:10] < yesterday.isoformat():
+        if e.get("status") == "queued" and _post_day(rel, e) < yesterday.isoformat():
             ledger[rel] = {**e, "status": "expired", "at": datetime.now().isoformat(timespec="seconds")}
     _save_ledger(ledger)
 
@@ -1108,6 +1199,8 @@ def post_scheduled(slot: str, today=None) -> str:
     todays = _queued_for(today, ledger)
     carried = [r for r in _queued_for(yesterday, ledger) if ledger[r].get("requested")]
     pool = (carried + todays) if todays else _queued_for(yesterday, ledger)
+    if slot == "noon":                           # 自己審題的文章 17:00 才上線，中午先不貼
+        pool = [r for r in pool if ledger[r].get("slot") != "evening"]
     if not pool:
         print("[FBFollow] 這個時段沒有排隊中的 FB 貼文")
         return "none"
@@ -1141,6 +1234,9 @@ def post_scheduled(slot: str, today=None) -> str:
         print(f"[FBFollow] ⏭️ {rel}：{reason}，不發")
         _report_requested(entry, "skipped", detail=reason)
         return "skipped"
+    if entry.get("post_on") and status != "published":
+        print(f"[FBFollow] ⏳ {rel}：文章還沒上線，這個時段先不貼")
+        return "none"
     if cand.key in _posted_keys({k: v for k, v in ledger.items() if k != rel}):
         ledger[rel] = {**entry, "status": "skipped", "reason": "同題材已發過 FB"}
         _save_ledger(ledger)

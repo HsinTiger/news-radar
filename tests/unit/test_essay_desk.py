@@ -275,6 +275,26 @@ def test_each_section_only_gets_the_data_that_fits_it():
     assert ed.match_rows(BRIEF, ROWS, chat=lambda p: "壞掉") is None
 
 
+def test_charts_can_use_the_whole_series_of_a_picked_number():
+    rate = lambda y, v: {"item": f"{y}年全年、台灣、五大銀行月平均新承做購屋貸款利率（年息）〔口徑同上〕", "value": v, "source": "央行", "url": f"u{y}", "quote": v, "check": "quote"}     # noqa: E731
+    rows = [rate(2021, "1.35%"), rate(2022, "1.626%"), rate(2023, "2.079%"), {"item": "2024年、全國、家計房貸負擔率", "value": "46.62%", "source": "內政部", "url": "x", "quote": "", "check": "quote"},
+            {"item": "2024年、台灣、五大銀行月平均新承做購屋貸款金額", "value": "800 億元", "source": "央行", "url": "y", "quote": "", "check": "quote"}]
+    assert [r["value"] for r in ed.with_series([rows[2]], rows)] == ["2.079%", "1.35%", "1.626%"]
+
+
+def test_a_finished_draft_is_kept_when_only_the_charts_fail(tmp_path):
+    good, wrote = chat(), []
+    nope = lambda p: "[]" if "圖表規格" in p else good(p)                    # noqa: E731
+    writer = lambda p: wrote.append(p) or ESSAY                             # noqa: E731
+    r, pushed, sp = prep(tmp_path, chat=nope, write_chat=writer)
+    assert r["status"] == "failed" and "圖表不足" in r["issues"][0] and pushed == []
+    n = len(wrote)
+    one = lambda p: json.dumps([bars("第一張", 41, 42, 2)], ensure_ascii=False) if "圖表規格" in p else good(p)      # noqa: E731
+    r, pushed, _ = prep(tmp_path, chat=one, write_chat=writer)
+    assert r["status"] == "ready" and len(wrote) == n and len(pushed) == 1                                      # 沒重寫；第二次一張圖也發
+    assert "backup" not in json.loads(sp.read_text(encoding="utf-8"))["briefs"]
+
+
 def test_a_topic_the_research_cannot_support_is_dropped(tmp_path):
     r, pushed, sp = prep(tmp_path, chat=chat(matches={"1": ["R1"], "2": [], "3": ["R2"], "counter": []}))
     assert r["status"] == "no_research" and pushed == []

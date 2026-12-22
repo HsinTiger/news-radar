@@ -275,6 +275,8 @@ then restore from the last verified Release asset if state corruption is proven.
 | `com.hsin.news-radar.daily-publish` | 17:00 | 寄出當天那篇（`publish_replacement`）。同一天絕不寄兩封 |
 | `com.hsin.news-radar.daily-note` | 12:30 | Note 題目來源依序：短影音查證好的題目 → 每週題庫 → 新聞標題 |
 
+- 粉專：審題台的文章發文當天 20:30 發一則（`fb_follow.queue_essay`，10:40 備稿、14:10 沒過再試一次）。用 `ESSAY_RULES`，不提節目；文章還沒上線或草稿被刪就不貼。
+- 稿子寫好但圖不夠：存在狀態檔的 `briefs.<種類>.draft`，下一輪只重做圖。
 - 開關（`.env`）：`ESSAY_DESK_LIVE=1` 才建草稿和排程；`ESSAYS_ONLY=1` 停掉節目改寫的例行文章（寫稿和發文都停）；`GEMINI_WEB_DRAFT=1` 正文先走網頁版、字數不到自動換 agy；`DAILY_NOTE_LIVE=1`。
 - 主編不想發某一篇：在 Substack 刪掉那份草稿。程式會改發另一篇備好的，題目也不會再寫一次。
 - 紀錄：`/tmp/news-radar-essay-desk.*.log`；狀態 `data/private/essay_desk.json`；研究包 `data/private/research_packs/`（都不進 git）。

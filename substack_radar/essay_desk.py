@@ -39,7 +39,7 @@ FRESH_DAYS = 2                       # 跟得上時事的文章，發文前兩�
 MIN_CJK, MAX_CJK = 1200, 2600
 ROUGH_CJK = 900                      # 第一版至少要有這麼多字才值得修；不到就整篇重寫
 MIN_HEADS, MAX_HEADS = 3, 5
-MIN_ME = 5.0                         # 每千字幾次「我」。同行資料裡有用的是開頭就有「我」，密度只防整篇變報告
+MIN_ME = 3.0                         # 每千字幾次「我」。同行資料裡有用的是開頭就有「我」；密度只防整篇變報告（12-22 晚上為了 4.2 對 5 連退五輪）
 WRITE_TRIES, BRIEF_TRIES, NIGHTS_PER_BRIEF = 6, 3, 3
 RECENT_QUESTIONS = 40
 DRAFTS = 2                           # 同一題寫兩篇挑一篇：每次寫出來的好壞有落差，全自動沒有人會幫忙挑
@@ -251,6 +251,21 @@ counter. 反對理由：{brief['counter']}
             out["hook"].insert(0, {"item": f"這一週的新聞（{hook['date']}）", "value": hook["title"], "source": hook["source"], "url": hook["url"], "quote": hook["title"], "check": "quote"})
         return out
     return None
+
+
+def with_series(picked: list[dict], rows: list[dict]) -> list[dict]:
+    """畫圖用：被選中的數據，加上它同一系列的其他年份。
+
+    2026-12-22 晚上第一次正式跑，研究找到六年的房貸利率，但每節只挑一筆，圖那一步看到的全是單一數字，一張都畫不出來。"""
+    def core(r):
+        text = re.sub(r"[（〔(].*?[）〕)]|[0-9０-９]+|年|月|日|季|第|民國|全年|起|底", "", r["item"])
+        return {text[i:i + 2] for i in range(len(text) - 1) if re.fullmatch(r"[\u4e00-\u9fffA-Za-z]{2}", text[i:i + 2])}
+    unit = lambda r: "%" if "%" in r["value"] else re.sub(r"[\d,.\s約逾超過+\-–/]", "", r["value"])[:3]            # noqa: E731
+    out = list(picked)
+    for p in picked:
+        mine = core(p)
+        out += [r for r in rows if r not in out and mine and unit(r) == unit(p) and len(core(r) & mine) / max(len(core(r) | mine), 1) >= 0.6]
+    return out
 
 
 def matched_material(brief: dict, matched: dict[str, list[dict]]) -> str:
@@ -709,22 +724,26 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
     if len(rows) < research_pack.MIN_VERIFIED:
         return {"status": "no_research", "question": todo["question"], "verified": len(rows)}
     main, support = ({**x, "text": spoken_dates(x["text"], day)} if x else None for x in (by_id[todo["main"]], by_id.get(todo.get("support") or "")))
-    matched = match_rows(todo, rows, chat=chat)
+    saved = todo.get("draft") if isinstance(todo.get("draft"), dict) else None       # 上次稿子寫好了、只差圖：不重寫
+    matched = saved["matched"] if saved else match_rows(todo, rows, chat=chat)
     if matched is None:
         return {"status": "failed", "question": todo["question"], "issues": ["配數據的模型沒有回應"]}
-    rows = [r for group in matched.values() for r in group]
+    every, rows = rows, [r for group in matched.values() for r in group]
     if len(rows) < MIN_MATCHED:
         todo["nights"] = NIGHTS_PER_BRIEF            # 研究回來的東西撐不起這個題目：明晚換一題，不要硬寫
         save()
         return {"status": "no_research", "question": todo["question"], "verified": len(rows)}
-    drafts = [write_essay(todo, main, support, matched, chat=write_chat or _write_chat, fix_chat=write_chat or _fix_chat, audit_chat=audit_chat, judgments=judgments) for _ in range(DRAFTS)]
+    drafts = [saved["piece"]] if saved else [write_essay(todo, main, support, matched, chat=write_chat or _write_chat, fix_chat=write_chat or _fix_chat, audit_chat=audit_chat, judgments=judgments) for _ in range(DRAFTS)]
     done = [d for d in drafts if d["ok"]]
     if not done:
         return {"status": "failed", "question": todo["question"], "issues": drafts[-1]["issues"]}
     piece = better(done[0], done[1], chat=audit_chat) if len(done) > 1 else done[0]
-    piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat)
-    specs = jd.chart_specs(piece, {"article": research_pack.as_material(rows)}, chat=chat)
-    if len(specs) < jd.MIN_CHARTS:
+    if not saved:
+        piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat)
+        todo["draft"] = {"piece": piece, "matched": matched}
+        save()
+    specs = jd.chart_specs(piece, {"article": research_pack.as_material(with_series(rows, every))}, chat=chat)
+    if len(specs) < (1 if saved else jd.MIN_CHARTS):                                  # 第二次還湊不到兩張，一張也發，不要為了圖開天窗
         return {"status": "failed", "question": todo["question"], "issues": [f"圖表不足：{len(specs)} 張"]}
     if not is_live:
         return {"status": "dry_run", "brief": todo, "charts": specs, "verified": len(rows), **{k: piece[k] for k in ("title", "subtitle", "body", "tries")}}
@@ -789,6 +808,20 @@ def schedule(day: date, *, state_path: Path | None = None, flagship_path: Path |
     return {"status": "scheduled", **pick} if pick else {"status": "nothing_ready"}
 
 
+def _facebook(day: date, *, queue=None, flagship_path: Path | None = None) -> str:
+    """今天要發的是審題台的文章，就備好晚上 20:30 的粉專貼文。失敗不影響文章；14:10 那輪會再試一次。"""
+    entry = jd._load_json_dict(Path(flagship_path or daily_publish.FLAGSHIP_PATH)).get(day.isoformat()) or {}
+    if not (entry.get("approved") and entry.get("by") == "essay_desk"):
+        return "none"
+    try:
+        if queue is None:
+            from substack_radar.fb_follow import queue_essay as queue
+        return queue(daily_publish.DRAFTS_DIR / entry["folder"], day)
+    except Exception as exc:                             # noqa: BLE001
+        print(f"[EssayDesk] ⚠️ 粉專貼文沒備好（不影響文章）：{str(exc)[:120]}")
+        return "failed"
+
+
 def _alive_checker():
     """草稿還在 Substack 嗎。連不上時一律當作還在，不要因為斷線把備好的稿子丟掉。"""
     try:
@@ -823,6 +856,7 @@ def main(argv=None) -> int:
     if args.step in ("auto", "schedule") and on and (args.step == "schedule" or now.hour < 20):
         out = schedule(day, alive=alive)
         print(f"[EssayDesk] {day} 排程：{out['status']} {out.get('title', '')}")
+        _facebook(day)
     late = args.step == "auto" and out.get("status") == "nothing_ready"         # 今天要發卻沒有稿：馬上補寫一篇
     if args.step == "prepare" or late or (args.step == "auto" and now.hour >= 20) or args.dry_run:
         made = prepare(day, live=live, alive=alive, target=day if late else None)
@@ -831,6 +865,7 @@ def main(argv=None) -> int:
             print(f"\n# {made['title']}\n*{made['subtitle']}*\n\n{made['body']}\n\n圖：" + "；".join(c["title"] for c in made["charts"]))
         if late and made["status"] == "ready":
             print(f"[EssayDesk] {day} 排程：{schedule(day, alive=alive)['status']}")
+            _facebook(day)
         if args.step == "auto" and now.weekday() == 6 and now.hour >= 20 and on:
             research_pack.build_bank(day)                                       # 週日晚上順便補每日 Note 的備用題庫
         out = made if not late else out
