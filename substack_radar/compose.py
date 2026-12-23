@@ -63,7 +63,7 @@ import unicodedata
 from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 # Make src/ importable when running as a script
@@ -2328,6 +2328,51 @@ def _link_text(text, limit: int) -> str:
     return re.sub(r"\s+", " ", str(text or "")).replace("[", "（").replace("]", "）").strip()[:limit]
 
 
+# 「誰分享的」追蹤碼：拿掉不影響連結，留著等於公開分享的人
+_SHARE_CODE = re.compile(r"utm_\w+|fbclid|gclid|igsh(?:id)?|mc_eid")
+_YOUTUBE_HOSTS = {"youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com"}
+
+
+def _reader_url(url) -> str:
+    """印給讀者看的網址；不是網頁就回空字串（投稿沒貼網址時，入庫用 manual-text:// 假網址佔位）。"""
+    url = str(url or "").strip()
+    if not re.fullmatch(r"https?://\S+", url, re.I):
+        return ""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return ""
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if not _SHARE_CODE.fullmatch(k)
+            and not (host in _YOUTUBE_HOSTS and k in {"si", "feature", "pp"})]
+    return url if len(kept) == len(pairs) else urlunsplit(parts._replace(query=urlencode(kept)))
+
+
+def _main_source(title, url, reports=None) -> tuple[str, str]:
+    """文章的「本篇根據／主來源」：（標題, 網址），沒有就回兩個空字串。
+
+    主編投稿可以只錄音、貼文字或給截圖。那種投稿的標題是素材第一行，可能是錄音的檔案編號，
+    也可能是他寫給我們的話，網址也是假的——2026-12-23 發布前才發現這兩樣都印在文章開頭和文末。
+    主編同意的規則：有附影片（或網頁）就列它，什麼連結都沒有就不印這行。"""
+    if _reader_url(url):
+        return str(title or ""), _reader_url(url)
+    if url:
+        for r in reports or []:
+            if r.get("own") and _reader_url(r.get("url")):
+                return re.sub(r"^🎥\s*", "", str(r.get("title") or "")), _reader_url(r["url"])
+    return "", ""
+
+
+def _with_attached(reports: list, attached: list) -> list:
+    """把主編附的連結併進來源清單：素材包已經有的不重複（那邊的標題較準），他附的排在自動查到的前面。"""
+    from substack_radar.fb_follow import _canonical_source
+    own = [r for r in reports if r.get("own")]
+    have = {_canonical_source(str(r.get("url") or "")) for r in own}
+    own += [r for r in attached if _canonical_source(r["url"]) not in have]
+    return own + [r for r in reports if not r.get("own")]
+
+
 def _column_header(title: str, *, source_title=None, source_url=None, series_part=None) -> str:
     """文章最上方一行：專欄是什麼＋這篇根據什麼（2026-10-17，對標曼報 Pro 每篇開頭的
     專欄說明與「重點參考資料」）。讀者第一眼就知道這篇替他濾了什麼、可信度從哪來；
@@ -2337,6 +2382,7 @@ def _column_header(title: str, *, source_title=None, source_url=None, series_par
         return ""
     label = {1: f"{column}｜週末拆解上篇", 2: f"{column}｜週末拆解下篇"}.get(series_part, column)
     line = f"> **{label}**｜{COLUMN_INTRO[column]}。" if label == column else f"> **{label}**　{COLUMN_INTRO[column]}。"
+    source_url = _reader_url(source_url)
     if source_url and source_title:
         # 標題裡的換行、方括號會把連結弄壞（2026-11-11 投稿說明被當標題、含換行就跑版）
         line += f"本篇根據：[{_link_text(source_title, 60)}]({source_url})"
@@ -2418,20 +2464,22 @@ def _relevant_source(title: str, url: str, article: str, source_title: str = "")
 
 def _sources_block(*, source_title=None, source_url=None, reports=None, article: str = "") -> str:
     """Reader-facing source ledger, placed after the article to reduce front-load."""
+    from substack_radar.fb_follow import _canonical_source
     reports = reports or []
-    rep_links, seen = [], set()
+    source_url = _reader_url(source_url)
+    # 已經列成主來源的那支影片，延伸研究不再列一次
+    rep_links, seen = [], {_canonical_source(source_url)} if source_url else set()
     for r in reports:
-        u = (r.get("url") or "").strip()
-        if not u or u in seen:
+        u = _reader_url(r.get("url"))
+        if not u or _canonical_source(u) in seen:
             continue
         if not _citable_source(u, r.get("title") or ""):
             continue
-        # 🎥 是主編投稿的影片本身（素材包的一手源），一定相關
-        if not (r.get("title") or "").startswith("🎥") and not _relevant_source(
-                r.get("title") or "", u, article, source_title or ""):
+        # own 是主編投稿附的影片或網頁（素材包的一手源），一定相關
+        if not r.get("own") and not _relevant_source(r.get("title") or "", u, article, source_title or ""):
             print(f"[Sources] ⏭️ 跟文章無關，不列：{(r.get('title') or u)[:50]}")
             continue
-        seen.add(u)
+        seen.add(_canonical_source(u))
         rep_links.append(f"[{(r.get('title') or u)[:80]}]({u})")
     if not source_url and not rep_links:
         return ""
@@ -2817,7 +2865,7 @@ async def _run_inner(args: argparse.Namespace) -> int:
                     for _s in _bd.get("sources", []):
                         if _s.get("url"):
                             used_reports.append({"title": "🎥 " + (_s.get("title") or ""),
-                                                 "url": _s["url"], "quality": True})
+                                                 "url": _s["url"], "quality": True, "own": True})
                     used_reports += _bd.get("reports", [])
             except Exception:
                 pass
@@ -2828,8 +2876,9 @@ async def _run_inner(args: argparse.Namespace) -> int:
     # 其中一篇寫成「7,307 字逐字稿沒送到我停筆」還過了稽核）。沒有素材就不寫，通知主編。
     if os.getenv("SUBSTACK_COLUMN") == "hsin":
         if str(source_url or "").startswith("manual-text://"):
-            from substack_radar.link_material import resolve as _resolve_links
+            from substack_radar.link_material import attached as _attached, resolve as _resolve_links
             raw_content, _ = _resolve_links(raw_content)
+            used_reports = _with_attached(used_reports, _attached(primary_content, raw_content))
         _material = re.sub(r"（無字幕[^）]*）|## 種子來源\n\S+|^#.*$", "", raw_content or "", flags=re.M).strip()
         msg = submission_material_gate(
             _material, (locals().get("_brief") or {}).get("view") or "",
@@ -2933,7 +2982,7 @@ async def _run_inner(args: argparse.Namespace) -> int:
             )
             research_sources = research_bundle.evidence_sources
             social_reach = research_bundle.social_reach
-            _own = [r for r in used_reports if str(r.get("title") or "").startswith("🎥")]   # 主編投的影片本身
+            _own = [r for r in used_reports if r.get("own")]   # 主編投的影片、網頁本身
             used_reports = _own + [source_item.model_dump() for source_item in research_sources]
             print(f"[EditorialResearch] ✅ Hsin選觀點拿到 {len(research_sources)} 份延伸資料")
         except Exception as exc:
@@ -3211,9 +3260,10 @@ async def _run_inner(args: argparse.Namespace) -> int:
         used_reports = list(used_reports) + story_team.cited_sources(_stories, draft.body_markdown)
     except Exception as exc:
         print(f"[StoryTeam] ⚠️ 取材沒加上故事來源：{exc}")
-    sources_md = _sources_block(source_title=source.get("title"), source_url=source_url, reports=used_reports,
+    main_title, main_url = _main_source(source.get("title"), source_url, used_reports)
+    sources_md = _sources_block(source_title=main_title, source_url=main_url, reports=used_reports,
                                 article=draft.body_markdown)
-    header_md = _column_header(draft.title, source_title=source.get("title"), source_url=source_url,
+    header_md = _column_header(draft.title, source_title=main_title, source_url=main_url,
                                series_part=source.get("series_part"))
     header_md = with_key_points(header_md, key_points)
     article_md = write_article_substack_md(local_dir, draft, sources_block=sources_md, column_header=header_md)

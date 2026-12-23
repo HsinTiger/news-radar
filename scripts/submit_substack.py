@@ -39,6 +39,7 @@ from scripts.submit_source import (
     _fetch_page_text,
     _extract_yt_transcript,
     _make_news_id,
+    YT_VIDEO_ID_RE,
 )
 
 SUBSTACK_TAG = "substack_source"
@@ -156,10 +157,10 @@ def _save_substack_item(news_id: str, *, url: str | None, title: str,
 
 
 def _page_title(text: str) -> str:
-    """素材的第一行當標題（給來源連結顯示用）。主編的投稿說明永遠不當標題（2026-11-13）。"""
+    """素材的第一行當標題。主編的投稿說明、錄音與截圖的檔案編號、單獨一行的網址都不當標題。"""
     for line in (text or "").splitlines():
         line = line.strip().lstrip("#").strip()
-        if line.startswith("[[SCREENSHOTS:"):
+        if line.startswith(("[[SCREENSHOTS:", "[[AUDIO:")) or re.fullmatch(r"https?://\S+", line):
             continue
         if len(line) >= 4:
             return line[:80]
@@ -201,7 +202,11 @@ def process_text(text: str, note: str = "", immediate: bool = False,
                  submission_id: str = "", variant: bool = False) -> dict:
     h = hashlib.md5(text.encode()).hexdigest()
     news_id = _make_news_id(f"substack_text_{h}")
-    title = _page_title(text) or ("截圖素材" if "[[SCREENSHOTS:" in text else "主編手記")
+    title = _page_title(text)
+    if not title:                                     # 只有錄音、截圖或連結：有影片就用片名
+        video = YT_VIDEO_ID_RE.search(text)
+        title = (_youtube_title("https://youtu.be/" + video.group(1)) if video else "") \
+            or ("截圖素材" if "[[SCREENSHOTS:" in text else "主編手記")
     text_body = brief_block(note) + text
     # news_items.url 是 UNIQUE NOT NULL：全文投稿沒有來源網址，但不能用空字串——
     # 第二篇 url='' 會撞 UNIQUE constraint 整個 submit 崩掉（2026-07-05 修）。

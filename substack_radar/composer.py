@@ -277,6 +277,8 @@ _PRODUCTION_MARKERS = (
     "發布前刪",
     "發文前請刪",
     "substack-editor",
+    # 投稿的假網址、錄音與截圖的檔案編號（2026-12-23 差點跟著文章公開）
+    "manual-text://", "[[AUDIO:", "（（AUDIO:", "[[SCREENSHOTS:", "（（SCREENSHOTS:",
 )
 
 

@@ -284,6 +284,14 @@ then restore from the last verified Release asset if state corruption is proven.
 - 對帳規則：數值要出現在它引用的那一頁，而且年份不能對不上；抓不到的網頁一律不採用。
 - 測試不可以真的開研究：`research_pack.build` 在 pytest 裡會直接回 None。
 
+### 投稿文章的來源行（2026-12-23）
+
+文章開頭的「本篇根據」和文末的「主來源」，由 `compose._main_source` 決定：
+- 投稿貼了網址：列那個網址。
+- 只錄音、貼文字或給截圖：有附影片就列影片，有單獨一行的網頁連結就列網頁，什麼連結都沒有就不印。程式自己查到的資料只進「延伸研究」。
+- 不列的：讀不到的網頁、雲端文件、AI 對話、內網、帶登入代碼的連結。連結裡「誰分享的」追蹤碼會拿掉。
+- 投稿的標題不能直接給讀者看：可能是錄音檔的編號，也可能是主編寫給我們的話。編號和假網址另外擋在 `assert_reader_ready_markdown`，出現就不送進 Substack。
+
 ### 評估過、沒有接的：zh-tw-humanizer（2026-12-22）
 
 `github.com/acchuang/zh-tw-humanizer`（MIT，看的是 commit `969a2550d843`，v2.0.0）。`scripts/check.py` 只用標準庫、不連網、不執行外部指令。
