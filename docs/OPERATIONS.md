@@ -270,7 +270,7 @@ then restore from the last verified Release asset if state corruption is proven.
 
 | 排程（launchd） | 時間 | 做什麼 |
 |---|---|---|
-| `com.hsin.news-radar.essay-desk` | 21:10 | 備稿。發文前兩晚寫時事文：從 `week_pulse`（這一週跟荷包有關的台灣新聞、PTT／Google 搜尋、國外節目標題）挑一件事審題；其他晚上補一篇不會過期的後備。流程：審題 → 對過他說過的立場 → Deep Research → 回原網頁對帳 → 撰寫 → 畫圖 → 建草稿。週日順便補 Note 備用題庫 |
+| `com.hsin.news-radar.essay-desk` | 21:10 | 備稿。發文前兩晚寫時事文：從 `week_pulse`（這一週跟荷包有關的台灣新聞、PTT／Google 搜尋、國外節目標題）挑一件事審題；其他晚上補一篇不會過期的後備。流程：審題 → 對過他說過的立場 → Deep Research → 回原網頁對帳 → **思辨桌** → 撰寫 → 順稿 → 畫圖 → 建草稿。週日順便補 Note 備用題庫 |
 | 同上 | 10:40、14:10 | 發文日（週一、四）從備好的挑一篇，寫進 `.flagship.json`（`by=essay_desk`、`replaces_regular`）；沒有就當場補寫一篇 |
 | `com.hsin.news-radar.daily-publish` | 17:00 | 寄出當天那篇（`publish_replacement`）。同一天絕不寄兩封 |
 | `com.hsin.news-radar.daily-note` | 12:30 | Note 題目來源依序：短影音查證好的題目 → 每週題庫 → 新聞標題 |
@@ -280,9 +280,25 @@ then restore from the last verified Release asset if state corruption is proven.
 - 開關（`.env`）：`ESSAY_DESK_LIVE=1` 才建草稿和排程；`ESSAYS_ONLY=1` 停掉節目改寫的例行文章（寫稿和發文都停）；`GEMINI_WEB_DRAFT=1` 正文先走網頁版、字數不到自動換 agy；`DAILY_NOTE_LIVE=1`。
 - 主編不想發某一篇：在 Substack 刪掉那份草稿。程式會改發另一篇備好的，題目也不會再寫一次。
 - 紀錄：`/tmp/news-radar-essay-desk.*.log`；狀態 `data/private/essay_desk.json`；研究包 `data/private/research_packs/`（都不進 git）。
-- Deep Research 用專用 Chrome（埠 9339）。先試 Neon，不行改用氦，記在 `gemini_research_model.json`，一週後自動再試 Neon。每次都先關掉那次對話的「個人化智慧服務」，關不掉就不做。跑太久會記下對話（`*.pending`），下一輪回去收報告。
+- Deep Research 用專用 Chrome（埠 9339）。先試 Neon，不行改用氦，記在 `gemini_research_model.json`，一週後自動再試 Neon。每次都先關掉那次對話的「個人化智慧服務」，關不掉就不做。選單上的模型名字會中英文換來換去（12-26「氦」變成「Helium」），`gemini_web.SHOWN_AS` 兩種都認；再改名就補在那裡。跑太久會記下對話（`*.pending`），下一輪回去收報告。
 - 對帳規則：數值要出現在它引用的那一頁，而且年份不能對不上；抓不到的網頁一律不採用。
 - 測試不可以真的開研究：`research_pack.build` 在 pytest 裡會直接回 None。
+
+### 思辨桌：先想通再動筆（2026-12-26）
+
+主編 12-25 自己跟 Gemini 聊出〈當 AI 開始寫電路〉，反響是審題台的文章沒有過的。他不要每週靠自己給洞見，但要學那次「怎麼聊出來的」。拆開來看，差別不在資料：Gemini 第一版資料一樣，寫出來是分析師在講解；他頂回去兩次、換一個角度之後，才變成一個人在想事情。
+
+`substack_radar/thinking_desk.py` 把那個過程放在研究和撰寫中間：
+1. **起點是「哪裡怪」**：審題多了 `rumor`（外面怎麼講）和 `mismatch`（跟他說過的話哪裡對不上）。
+2. **三問三答**：助手（Gemini 網頁版優先）照核對過的數據回答；替身（Claude 優先，不同家才不會附和）照他真正的問法追問：先反過來問 → 挑出像新聞稿的地方、丟出更根本的問題 → 提出自己的一把尺，拿去比具體的人。替身只能用經歷庫裡他說過的話。
+3. **整理成一條路**：每一步都要有「一開始怎麼想 → 撞到什麼 → 改相信什麼」，加上兩三件還沒把握的事。跟他的立場相反就退回。
+4. **寫手照他當時的指令寫**：貼整篇範本、講清楚是誰在想事情。第一版列了二十幾條規定，只寫得出一千二百字；拿掉之後寫到四千字。該守的線（編造經歷、數字、立場、照抄範本）都由程式在後面檢查。
+5. **順稿**：最後一道照他第七輪的話，請它拿掉 AI 感。動到數字、變短、查出問題，就用順稿前的版本。
+
+- 任何一步失敗都退回原本的寫法，不會開天窗。
+- 私人檔案（不進 git）：他的提問和範本在 `data/private/style_samples/2026-12-25_ai_chip_dialogue/`；沒有這個資料夾也能跑，只是少了他的語氣。
+- 長度 2,000 到 5,500 字；網頁版第一版短於 2,400 字就換 agy 寫（盲測長的那版 9 比 1 比較願意讀完）。正文數字最多 14 個，其他放圖。
+- 盲測（2026-12-26，同題、同一批研究，五個模型各兩次、前後對調）：跟 12-24 已寄出的舊寫法比，「比較願意讀完」9 比 1，「看得到作者在想」「觀點沒看過」「像主編那篇的作者」都是 10 比 0。評審是 AI，不是讀者；準不準要看寄出後的讚、留言和分享。
 
 ### 投稿文章的來源行（2026-12-23）
 

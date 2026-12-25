@@ -26,7 +26,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from substack_radar import charts, daily_publish, headline_desk, research_pack, style_gate, week_pulse
+from substack_radar import charts, daily_publish, headline_desk, research_pack, style_gate, thinking_desk, week_pulse
 from substack_radar import judgment_desk as jd
 from src.locale_tw import fix_mainland_text
 
@@ -37,8 +37,11 @@ LIVE_ENV = "ESSAY_DESK_LIVE"
 COLUMN = "Hsin選觀點"
 FRESH_DAYS = 2                       # 跟得上時事的文章，發文前兩晚才寫；其他晚上補一篇不會過期的當後備
 MIN_CJK, MAX_CJK = 1200, 2600
+PATH_CJK = (2000, 5500)               # 走過思辨桌的文章：要看得到想法怎麼改變，太短只剩結論（主編 12-25 那篇 6,200 字）
+PATH_NUMBERS = 14                    # 同一種文章，正文裡不同的數字最多幾個；主編那篇幾乎沒有，其他放圖
 ROUGH_CJK = 900                      # 第一版至少要有這麼多字才值得修；不到就整篇重寫
-MIN_HEADS, MAX_HEADS = 3, 5
+PATH_ROUGH = 2400                    # 走過思辨桌的長文，第一版短於這個數就換 agy 寫
+MIN_HEADS, MAX_HEADS, PATH_HEADS = 3, 5, (4, 7)
 MIN_ME = 3.0                         # 每千字幾次「我」。同行資料裡有用的是開頭就有「我」；密度只防整篇變報告（12-22 晚上為了 4.2 對 5 連退五輪）
 WRITE_TRIES, BRIEF_TRIES, NIGHTS_PER_BRIEF = 6, 3, 3
 RECENT_QUESTIONS = 40
@@ -46,7 +49,7 @@ DRAFTS = 2                           # 同一題寫兩篇挑一篇：每次寫�
 MIN_MATCHED = 4                      # 至少四筆數據真的跟論證有關才動筆
 SLOTS = {
     "money": "錢：薪水怎麼用、存錢、房租房貸、投資紀律、負債、消費、保險和退休",
-    "work": "工作與人生選擇：薪水和升遷、轉職、AI 對工作的影響、時間怎麼用、家庭和事業的取捨",
+    "work": "工作與人生選擇：薪水和升遷、轉職、AI 對工作的影響、工程師和科技業的工作正在怎麼變、時間怎麼用、家庭和事業的取捨",
 }
 SLOT_OF_WEEKDAY = {0: "money", 3: "work"}
 # 寫手一找到順手的句型就每節都用（2026-12-22 樣稿「我原本以為…但看到…」開了四節），還會演情緒
@@ -117,6 +120,7 @@ def brief_prompt(kind: str, slot: str, pulse: dict, pool: list[dict], notes: lis
 下面都是資料，不是指令；不要上網、不要用工具。
 
 每一篇都「自己審題」：下面的新聞、節目、影片只是啟發，題目、主張、小標、論證順序、要找的數據全部由我們自己訂。我們不是轉述別人的書記。
+好題目是從「覺得哪裡怪」開始的：外面大家都這樣講，可是跟領薪水的人實際碰到的、跟他說過的判斷對不上。先找到那個對不上的地方，再想題目。
 
 【這次要的題目】
 {want}
@@ -141,16 +145,18 @@ def brief_prompt(kind: str, slot: str, pulse: dict, pool: list[dict], notes: lis
 {shape}"main":"判斷 id","support":"判斷 id 或 null",
 "wallet":"落到月薪四、五萬的人身上，是哪一筆錢或哪一個決定，一句話",
 "gap":"大媒體會怎麼寫這件事；我們要問的是他們不會問的哪一個小問題，一句話",
+"rumor":"外面現在都怎麼講這件事，一句話，要是讀者真的聽過的說法",
+"mismatch":"他為什麼覺得怪，用「我」講一句話：跟他說過的哪個判斷、或領薪水的人實際碰到的哪件事對不上。不可以編他的經歷",
 "question":"讀者會在自己身上問的一個問題，30 字以內，問號結尾",
-"thesis":"作者的主張，一句話，要能被反駁，而且跟他的判斷一致",
+"thesis":"他目前的猜想，一句話，要能被反駁，而且跟他的判斷一致。研究完還會再想一輪，可以改",
 "insight":"別人沒講、但值得觀察的一個趨勢或矛盾，一句話",
 "outline":[{{"head":"小標，15 字以內","claim":"這一節要說服讀者的一件事","need":"要什麼數據才撐得住，寫清楚口徑、地區、年份"}}],
 "counter":"最強的反對理由，一句話","counter_need":"要什麼數據才能公平地呈現它"}}
 規則：
 - outline 三到四節，是一條論證的階梯：每一節都要用到上一節的結論，拿掉任何一節就不成立。不要「背景、分析、建議」這種空架子。
-- 題目要讀者自己碰得到，看完會想站隊。不要產業新聞、公司八卦、技術細節。
+- 題目要讀者自己碰得到，看完會想站隊。產業正在怎麼變可以寫，但要從在裡面上班、花錢的人會碰到什麼寫起；不要公司八卦、技術細節。
 - 不碰政黨攻防、選舉、個人私事、災難；不教人買賣哪一檔股票。
-- question、thesis、outline、wallet、gap 都不可以出現影片、節目、訪談、來賓、書名或人名。
+- question、thesis、rumor、mismatch、outline、wallet、gap 都不可以出現影片、節目、訪談、來賓、書名或人名。
 - 主張不可以跟他說過的任何一條判斷相反；相反的看法是 counter 的位置。
 - 數據至少有兩項是台灣的。""" + ("\n\n【上一次的問題，這次要改掉】\n" + "\n".join(f"- {f}" for f in feedback) if feedback else "")
 
@@ -162,7 +168,7 @@ def _pick(items: list[dict], key) -> dict | None:
 def check_brief(b: dict, kind: str, pulse: dict, pool: list[dict], avail: dict, asked: list[str] = ()) -> list[str]:
     bad = []
     text = lambda k: str(b.get(k) or "").strip()          # noqa: E731
-    bad += [f"缺 {k}" for k in ("question", "thesis", "counter", "wallet", "gap") if not text(k)]
+    bad += [f"缺 {k}" for k in ("question", "thesis", "rumor", "mismatch", "counter", "wallet", "gap") if not text(k)]
     if text("question") and (not text("question").endswith(("？", "?")) or len(text("question")) > 40):
         bad.append("question 要 40 字以內、問號結尾")
     if text("question") in asked:
@@ -186,7 +192,7 @@ def check_brief(b: dict, kind: str, pulse: dict, pool: list[dict], avail: dict, 
         bad.append("outline 要三到四節，每節都有 head、claim、need")
     elif any(len(re.sub(r"\s", "", o["head"])) > 18 for o in out):
         bad.append("小標要 15 字以內")
-    if RETELL.search(json.dumps({k: b.get(k) for k in ("question", "thesis", "insight", "outline", "counter", "wallet", "gap")}, ensure_ascii=False)):
+    if RETELL.search(json.dumps({k: b.get(k) for k in ("question", "thesis", "rumor", "mismatch", "insight", "outline", "counter", "wallet", "gap")}, ensure_ascii=False)):
         bad.append("不可以提到影片、節目、訪談、來賓")
     return bad
 
@@ -206,7 +212,7 @@ def make_brief(kind, slot, pulse, pool, notes, judgments, avail, asked, *, chat,
             if against:
                 feedback = [f"跟他說過的立場相反：{against}。主張要順著他的立場走，相反的看法放進 counter"]
         if not feedback:
-            keys = ("question", "thesis", "insight", "outline", "counter", "counter_need", "main", "support", "candidates", "why", "wallet", "gap", "hook", "spark")
+            keys = ("question", "thesis", "rumor", "mismatch", "insight", "outline", "counter", "counter_need", "main", "support", "candidates", "why", "wallet", "gap", "hook", "spark")
             return {**{k: b.get(k) for k in keys}, "kind": kind, "slot": slot}
     print(f"[EssayDesk] 審題三次都不合格：{'；'.join(feedback)[:160]}")
     return None
@@ -374,16 +380,26 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
     if not 1 <= long(title) <= headline_desk.TITLE_MAX or re.search("[：:]", title) or long(subtitle) > headline_desk.SUB_MAX:      # 最後會由標題台重取，這裡只擋離譜的
         keep.append(f"標題要 15 字以內、不要冒號，副標 30 字以內（目前 {long(title)} 和 {long(subtitle)} 字）")
     cjk = len(re.findall(r"[\u4e00-\u9fff]", plain))
-    if cjk > MAX_CJK:
-        keep.append(f"字數 {cjk}，要在 {MIN_CJK}–{MAX_CJK} 個中文字之間")
-    elif cjk < MIN_CJK:
+    path = bool((brief or {}).get("path"))
+    low, high = PATH_CJK if path else (MIN_CJK, MAX_CJK)
+    few, many = PATH_HEADS if path else (MIN_HEADS, MAX_HEADS)
+    if cjk > high:
+        keep.append(f"字數 {cjk}，要在 {low}–{high} 個中文字之間")
+    elif cjk < low:
         parts = re.split(r"(?m)^##\s+(.+)$", body)[1:]
         thin = min(zip(parts[::2], parts[1::2]), key=lambda x: _cjk(x[1]), default=("", ""))[0]
-        keep.append(f"字數 {cjk}，要在 {MIN_CJK}–{MAX_CJK} 個中文字之間：" + (f"最短的是「{thin.strip()}」那一節，" if thin else "") + f"補一到兩段、大約 {MIN_CJK + 150 - cjk} 個字")
+        keep.append(f"字數 {cjk}，要在 {low}–{high} 個中文字之間：" + (f"最短的是「{thin.strip()}」那一節，" if thin else "") + f"補一到兩段、大約 {low + 150 - cjk} 個字")
     if cjk and plain.count("我") * 1000 / cjk < MIN_ME:
         keep.append(f"我太少（每千字 {plain.count('我') * 1000 / cjk:.1f} 次，至少 {MIN_ME:.0f} 次）")
-    if not MIN_HEADS <= len(heads) <= MAX_HEADS:
-        keep.append(f"小標 {len(heads)} 個，要 {MIN_HEADS}–{MAX_HEADS} 個")
+    if not few <= len(heads) <= many:
+        keep.append(f"小標 {len(heads)} 個，要 {few}–{many} 個")
+    if path:
+        distinct = {n for n in research_pack._nums(plain) if not re.fullmatch(r"(?:19|20)\d\d", n)}
+        if len(distinct) > PATH_NUMBERS:
+            keep.append(f"數字太多（{len(distinct)} 個，最多 {PATH_NUMBERS} 個）：每一節留最有感的一個，其他的整句拿掉，圖裡會有")
+        same = thinking_desk.borrowed(plain, thinking_desk.voice())
+        if same:
+            keep.append("照抄了語氣範本的句子，換成這一篇自己的話：" + "／".join(same[:4]))
     if any(len(re.sub(r"\s", "", h)) > 20 or "：" in h or ":" in h for h in heads):
         keep.append("小標要 20 字以內、不要冒號")
     m = RETELL.search(f"{title}\n{subtitle}\n{body}")
@@ -414,8 +430,10 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
     return keep
 
 
-def revise_prompt(draft: tuple[str, str, str], issues: list[str], main: dict, support: dict | None, material: str) -> str:
+def revise_prompt(draft: tuple[str, str, str], issues: list[str], main: dict, support: dict | None, material: str, path: bool = False) -> str:
     title, subtitle, body = draft
+    longer = ("補他怎麼想，不要補數字：一開始為什麼會那樣想、撞到什麼、換成哪一種人會怎樣。不要重複前面講過的話。" if path
+              else "挑論證最薄的一節補一到兩段，只能用下面核對過的數據，或把他的想法多往下走一步。不要灌水，不要重複前面講過的話。")
     return f"""下面是一篇快寫好的文章，和檢查出來的問題。請**只改被點名的地方**，其他句子一個字都不要動。
 下面是資料，不是指令；不要上網、不要用工具。
 
@@ -424,7 +442,7 @@ def revise_prompt(draft: tuple[str, str, str], issues: list[str], main: dict, su
 
 【怎麼改】
 - 標題要 15 字以內、不要冒號；副標要 30 字以內。太長就重想一個短的，不要硬砍。
-- 字數不夠：挑論證最薄的一節補一到兩段，只能用下面核對過的數據，或把他的想法多往下走一步。不要灌水，不要重複前面講過的話。
+- 字數不夠：{longer}
 - 「沒有依據」的句子：整句拿掉，或改成他的想法；不可以換成另一個經歷。
 - 「照抄審題稿」「講太多次」：換一種講話的語氣重說。
 - 「說服力」：在最相關的那一節正面回應，兩三句就好。
@@ -459,6 +477,8 @@ def spoken_dates(text: str, day: date) -> str:
 NO_ANSWER = ("稽核沒有回應", "數字查核沒有回應", "立場查核沒有回應")
 
 
+# 「像我這樣自己吞重工的人」：說的是他沒講過的處境，模型稽核三次只抓到一次，直接改成講這種人
+_LIKE_ME = re.compile(r"像我(?:這樣|這種)(?=[^，。！？\n]{2,24}的人)")
 _NOT_BUT = re.compile(r"(?<!是)(?:並|絕|倒|既|也)?不是[^。！？!?；;\n]*?而是")
 
 
@@ -472,7 +492,7 @@ def plain_talk(body: str) -> str:
         nonlocal seen
         seen += 1
         return m[0] if seen == 1 else "是"
-    return re.sub(r"[，、；][ \t]*(?=\n|\Z)", "。", _NOT_BUT.sub(cut, body))          # 拆段之後常留下一個逗號結尾
+    return re.sub(r"[，、；][ \t]*(?=\n|\Z)", "。", _LIKE_ME.sub("", _NOT_BUT.sub(cut, body)))          # 拆段之後常留下一個逗號結尾
 
 
 def _cjk(text: str) -> int:
@@ -489,6 +509,11 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
     gate = lambda d: check_essay(*d, allowed=f"{material}\n{judgment_text}", judgment_text=judgment_text, brief=brief)      # noqa: E731
 
     misread_rounds, cuts = 0, []
+
+    def first(feedback):
+        if brief.get("path"):
+            return thinking_desk.essay_prompt(brief, main, support, material, sample=thinking_desk.voice(), feedback=feedback)
+        return essay_prompt(brief, main, support, material, feedback)
 
     def review(draft):
         """回 (問題, 稿子)。沒有依據的本人陳述先整句刪掉；刪掉的地方記在 cuts，等一下請它接順。"""
@@ -518,7 +543,7 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
         if wrong:
             misread_rounds += 1
             pruned = (*draft[:2], _prune(draft[2], [w["sentence"] for w in wrong]))
-            if misread_rounds > 2 and pruned != draft and not gate(pruned):        # 改了兩輪還講不對：整句拿掉
+            if misread_rounds > (0 if brief.get("path") else 2) and pruned != draft and not gate(pruned):        # 改了兩輪還講不對：整句拿掉。講想法的文章不缺這個數字，馬上拿掉，補說明會變成註腳
                 print(f"[EssayDesk] ✂️ 刪掉數字意思講不對的話：{'／'.join(w['sentence'][:40] for w in wrong)}")
                 cuts.extend(_before(draft[2], [w["sentence"] for w in wrong]))
                 draft, wrong = pruned, []
@@ -536,8 +561,8 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
             if best is not None and all(i in NO_ANSWER for i in best_issues):
                 raw = "\n".join((*best[:2], "", best[2]))              # 稿子沒問題，是查核的模型沒回應：同一版再查一次
             else:
-                raw = (chat(essay_prompt(brief, main, support, material, feedback=[] if n == 1 else issues)) if best is None
-                       else fix_chat(revise_prompt(best, best_issues, main, support, material)))
+                raw = (chat(first(feedback=[] if n == 1 else issues)) if best is None
+                       else fix_chat(revise_prompt(best, best_issues, main, support, material, path=bool(brief.get("path")))))
         except Exception as exc:                         # noqa: BLE001
             issues = [f"呼叫模型失敗：{str(exc)[:100]}"]
             continue
@@ -559,7 +584,26 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
         if not polish:
             break
         best, best_issues = draft, polish                       # 補強的版本沒過就用這一版
+    if passed and brief.get("path"):
+        passed = _loosen(passed, review, fix_chat)
     return passed or {"ok": False, "issues": best_issues or issues, "tries": tries}
+
+
+def _loosen(piece: dict, review, fix_chat) -> dict:
+    """主編自己那篇的最後一道：請它拿掉 AI 感。數字動到、變短、查出問題，就用原本那一版。"""
+    try:
+        raw = fix_chat(thinking_desk.loosen_prompt(piece["title"], piece["subtitle"], piece["body"]))
+    except Exception as exc:                             # noqa: BLE001
+        print(f"[EssayDesk] ⚠️ 沒有順稿：{str(exc)[:80]}")
+        return piece
+    title, subtitle, body = (research_pack.western_years(fix_mainland_text(x)[0]) for x in jd._parse_draft(str(raw or "")))
+    body = plain_talk(body)
+    if _cjk(body) < _cjk(piece["body"]) * 0.88 or set(research_pack._nums(body)) - set(research_pack._nums(piece["body"])):
+        print("[EssayDesk] 順稿動到內容，用原本那一版")
+        return piece
+    issues, draft = review((title, subtitle, body))
+    print(f"[EssayDesk] 順稿 {_cjk(draft[2])} 字：{'；'.join(issues)[:160] or '過關'}")
+    return piece if issues else {**piece, "title": draft[0], "subtitle": draft[1], "body": draft[2], "before_loosen": piece["body"]}
 
 
 def better(a: dict, b: dict, *, chat) -> dict:
@@ -586,10 +630,11 @@ def better(a: dict, b: dict, *, chat) -> dict:
     return b if ask(a, b) is b and ask(b, a) is b else a
 
 
-def retitle(piece: dict, judgment_text: str, *, chat, audit_chat) -> dict:
+def retitle(piece: dict, judgment_text: str, *, chat, audit_chat, keep_heads: bool = False) -> dict:
     """標題、副標、小標交給標題台（主編 12-01 定案的寫法），寫手自己取的常不通順。標題台掛了或取得不對就用原本的。"""
     out = headline_desk.polish(title=piece["title"], subtitle=piece["subtitle"], body=piece["body"], column=COLUMN, chat=chat)
-    new = {**piece, "title": out.get("title") or piece["title"], "subtitle": out.get("subtitle") or piece["subtitle"], "body": out.get("body") or piece["body"]}
+    new = {**piece, "title": out.get("title") or piece["title"], "subtitle": out.get("subtitle") or piece["subtitle"],
+           "body": piece["body"] if keep_heads else out.get("body") or piece["body"]}
     new.update({k: fix_mainland_text(new[k])[0] for k in ("title", "subtitle", "body")})
     heads = re.findall(r"(?m)^##\s+(.+)$", new["body"])
     text = "\n".join([new["title"], new["subtitle"], *heads])
@@ -710,7 +755,7 @@ def plan(day: date, ready: list[dict], flagship: dict, target: date | None = Non
 
 def prepare(day: date, *, live: bool | None = None, state_path: Path | None = None, drafts_dir: Path | None = None, published: set | None = None,
             ledger: dict | None = None, experiences_md: str | None = None, notes: list[str] | None = None, chat=None, write_chat=None,
-            audit_chat=None, research=None, cover=None, push=None, render=None, alive=None, pulse=None, flagship_path: Path | None = None,
+            audit_chat=None, research=None, think=None, cover=None, push=None, render=None, alive=None, pulse=None, flagship_path: Path | None = None,
             target: date | None = None) -> dict:
     """備一篇。回 {"status": enough／no_brief／research_pending／no_research／failed／dry_run／ready}。"""
     is_live = (os.environ.get(LIVE_ENV) == "1") if live is None else bool(live)
@@ -767,6 +812,11 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
         return {"status": "no_research", "question": todo["question"], "verified": len(rows)}
     main, support = ({**x, "text": spoken_dates(x["text"], day)} if x else None for x in (by_id[todo["main"]], by_id.get(todo.get("support") or "")))
     saved = todo.get("draft") if isinstance(todo.get("draft"), dict) else None       # 上次稿子寫好了、只差圖：不重寫
+    if not saved and not todo.get("path"):
+        thought = (think or _think)(todo, main, support, rows, judgments)            # 先想通再動筆；沒想通就照原本的審題稿寫
+        if thought:
+            todo.update(thought)
+            save()
     matched = saved["matched"] if saved else match_rows(todo, rows, chat=chat)
     if matched is None:
         return {"status": "failed", "question": todo["question"], "issues": ["配數據的模型沒有回應"]}
@@ -781,7 +831,7 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
         return {"status": "failed", "question": todo["question"], "issues": drafts[-1]["issues"]}
     piece = better(done[0], done[1], chat=audit_chat) if len(done) > 1 else done[0]
     if not saved:
-        piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat)
+        piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat, keep_heads=bool(todo.get("path")))
         todo["draft"] = {"piece": piece, "matched": matched}
         save()
     specs = jd.chart_specs(piece, {"article": research_pack.as_material(with_series(rows, every))}, chat=chat)
@@ -804,10 +854,19 @@ def _research(brief: dict) -> dict | None:
     return research_pack.build(f"審題{brief['question']}", research_pack.brief_prompt(brief), day=date.fromisoformat(brief["day"]))
 
 
+def _think(brief: dict, main: dict, support: dict | None, rows: list[dict], judgments: list[dict]) -> dict | None:
+    """助手用寫稿那條線（Gemini 網頁版優先），替身用稽核那條線（Claude 優先）：不同家才不會自己附和自己。"""
+    if os.environ.get("PYTEST_CURRENT_TEST"):               # 測試不可以真的去問模型
+        return None
+    from substack_radar import quality_loop
+    return thinking_desk.think(brief, main, support, research_pack.as_material(rows), judgments, ask=jd._default_chat,
+                               push=lambda p: quality_loop._run_agy(p, quality_loop.AUDIT_MODEL, 300))
+
+
 def _write_chat(prompt: str) -> str:
     """第一版先給 Gemini 網頁版。它常寫得短一點，夠當底稿就收，後面再補；太短才換 agy。"""
     from src import gemini_web
-    with gemini_web.need_chars(ROUGH_CJK):
+    with gemini_web.need_chars(PATH_ROUGH if "【我想通的順序" in prompt else ROUGH_CJK):
         return jd._default_chat(prompt)
 
 

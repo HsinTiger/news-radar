@@ -20,7 +20,7 @@ LEDGER = {"beliefs": [{"id": f"B{i}", "topic": f"主題{i}", "question": "？", 
 PULSE = {"N": [{"id": "N1", "title": "央行升息半碼 千萬房貸族年多繳7725元", "source": "ETtoday 即時", "date": "2026-12-17", "url": "https://news/1", "outlets": 2}],
          "P": [{"id": "P1", "title": "尾牙辦在外縣市的交通車費用", "source": "PTT科技工作板", "date": "2026-12-22", "url": ""}],
          "V": [{"id": "V1", "title": "The Most Exhausting Year On Wall Street", "source": "Prof G", "date": "2026-12-21", "url": "https://youtu.be/v1"}]}
-BRIEF = {"candidates": ["a"], "why": "w", "spark": "S1", "wallet": "每個月薪水單上的那個數字", "gap": "大媒體寫企業調薪，我們問做更快到底換到什麼", "main": "B1", "support": "B2", "question": "我做得更快，為什麼還是加不了薪？", "thesis": "先把題目定義對的人才有籌碼",
+BRIEF = {"candidates": ["a"], "why": "w", "spark": "S1", "wallet": "每個月薪水單上的那個數字", "gap": "大媒體寫企業調薪，我們問做更快到底換到什麼", "main": "B1", "support": "B2", "question": "我做得更快，為什麼還是加不了薪？", "thesis": "先把題目定義對的人才有籌碼", "rumor": "大家都說會用工具就會加薪", "mismatch": "我早就不信把事情做完就會加薪",
          "insight": "初稿越便宜，返工越貴", "outline": [{"head": f"第{x}個問題", "claim": "主張", "need": "台灣數據"} for x in "一二三"], "counter": "基層沒有權力重訂需求", "counter_need": "考績數據"}
 ROWS = [{"item": f"2025年第{i}項", "value": f"{40 + i}%", "source": f"主計總處{i}", "url": f"https://s/{i}", "quote": f"比例為{40 + i}%", "check": "quote"} for i in range(1, 8)]
 # 每段都不一樣（閘門會擋「同樣的話講太多次」）；只用不會撞到禁用詞的字
@@ -142,6 +142,7 @@ def test_unfinished_or_thin_research_keeps_the_same_brief(tmp_path):
 @pytest.mark.parametrize("change, word", [
     ({"question": "這支影片在說什麼？"}, "影片"), ({"question": "沒有問號"}, "question"), ({"main": "B9"}, "main"), ({"support": "B1"}, "support"),
     ({"outline": BRIEF["outline"][:2]}, "outline"), ({"thesis": ""}, "thesis"), ({"wallet": ""}, "wallet"), ({"gap": " "}, "gap"),
+    ({"rumor": ""}, "rumor"), ({"mismatch": ""}, "mismatch"), ({"rumor": "節目裡都這樣講"}, "影片"),
 ])
 def test_bad_briefs_are_sent_back(change, word):
     avail = {"main": ["B1"], "support": ["B1", "B2"]}
@@ -210,6 +211,11 @@ def test_later_rounds_fix_the_previous_draft_instead_of_starting_over():
 def test_not_a_but_b_is_said_once_and_the_rest_goes_straight_to_the_point(before, after):
     first = "瓶頸不是速度，而是方向。"
     assert ed.plain_talk(first + before) == first + after
+
+
+def test_he_never_said_he_is_that_kind_of_person():
+    assert ed.plain_talk("最吃虧的應該是像我這樣自己驗收、自己吞重工的人。") == "最吃虧的應該是自己驗收、自己吞重工的人。"
+    assert ed.plain_talk("像我這樣想的時候，會先停一下。") == "像我這樣想的時候，會先停一下。"
 
 
 def test_a_worse_revision_is_thrown_away():
@@ -331,6 +337,89 @@ def test_a_topic_the_research_cannot_support_is_dropped(tmp_path):
     asked = []
     prep(tmp_path, chat=chat({"question": "換一題可以嗎？"}, asked), research=lambda b: None)
     assert any("審題編輯" in p for p in asked)                                                                       # 下一晚直接換題
+
+
+PATH = {"doubt": "外面說會加薪，他覺得怪", "lens": "收尾", "lens_means": "出事誰收拾", "thesis": "誰收尾誰吃虧", "counter": "收尾也累積信任", "me": "先問清楚再動手", "unsure": ["甲", "乙"],
+        "steps": [{"head": f"第{x}個問題", "ask": f"他問自己{x}", "first": f"原本想{x}", "turn": f"撞到{x}", "claim": f"後來信{x}"} for x in "一二三四"]}
+THOUGHT = {"thesis": PATH["thesis"], "counter": PATH["counter"], "path": PATH, "talk": [["Hsin", "問"], ["助手", "答"]], "outline": [{"head": s["head"], "claim": s["claim"], "need": s["turn"]} for s in PATH["steps"]]}
+PARAS += ["，".join("我" + "".join(_R.sample(_POOL, 15)) for _ in range(4)) + "。" for _ in range(9)]
+PATH_BODY = "\n\n".join(["外面都說會用工具就會加薪，我一直覺得哪裡怪怪的。"] + [f"## 第{x}個問題\n\n" + "\n\n".join(PARAS[k * 9:k * 9 + 9]) for k, x in enumerate("一二三四")] + ["主計總處的數字是 41%。我還沒想通的是，這個差距會停在哪裡？"])
+
+
+def test_the_thinking_comes_before_the_writing(tmp_path):
+    log, thought = [], []
+    writer = lambda p: log.append(p) or "做得快卻加不了薪\n我想弄清楚籌碼到底在哪裡\n\n" + PATH_BODY                       # noqa: E731
+    keep = chat(matches={"1": ["R1", "R2"], "2": ["R3"], "3": ["R4"], "4": [], "counter": ["R5"]})
+    nope = lambda p: "[]" if "圖表規格" in p else keep(p)                                                            # noqa: E731
+    think = lambda brief, main, support, rows, judgments: thought.append((brief["question"], len(rows), len(judgments))) or dict(THOUGHT)      # noqa: E731
+    r, _, sp = prep(tmp_path, chat=nope, write_chat=writer, think=think)
+    assert "圖表不足" in r["issues"][0] and thought == [(BRIEF["question"], len(ROWS), 5)]                              # 研究完才想，看得到全部數據
+    assert "原本想一 → 撞到一 → 後來信一" in log[0] and "撞到四" in log[0] and "【論證的階梯，照這個順序寫】" not in log[0]
+    assert json.loads(sp.read_text(encoding="utf-8"))["briefs"]["backup"]["path"]["lens"] == "收尾"
+    r, pushed, _ = prep(tmp_path, chat=keep, write_chat=writer, think=think)
+    assert r["status"] == "ready" and len(thought) == 1 and pushed                                                  # 想過的不重想
+    art = (tmp_path / "drafts" / r["folder"] / "Article_Substack.md").read_text(encoding="utf-8")
+    assert art.count("\n## 第") == 4
+
+
+def test_a_bad_writing_night_does_not_cost_the_thinking(tmp_path):
+    thought = []
+    think = lambda *a: thought.append(1) or dict(THOUGHT)                                                           # noqa: E731
+    r, _, sp = prep(tmp_path, write_chat=lambda p: "寫壞了", think=think)
+    assert r["status"] == "failed" and json.loads(sp.read_text(encoding="utf-8"))["briefs"]["backup"]["path"]["lens"] == "收尾"
+    prep(tmp_path, write_chat=lambda p: "寫壞了", think=think)
+    assert thought == [1]                                                                                           # 第二晚照同一條路寫，不重想
+
+
+def test_when_the_thinking_fails_the_old_way_still_delivers(tmp_path):
+    log = []
+    r, pushed, _ = prep(tmp_path, chat=chat(log=log), write_chat=chat(log=log), think=lambda *a: None)
+    assert r["status"] == "ready" and pushed and any("【論證的階梯，照這個順序寫】" in p for p in log)
+
+
+def test_thinking_pieces_have_room_but_few_numbers(monkeypatch):
+    gate = lambda body, **k: ed.check_essay("做得快卻加不了薪", "副標", body, allowed=" ".join(f"{n}%" for n in range(41, 80)), judgment_text="", brief={**BRIEF, **THOUGHT})      # noqa: E731
+    assert gate(PATH_BODY) == []
+    assert any("字數" in i and "2000–5500" in i for i in gate(BODY)) and any("小標 3 個" in i for i in gate(BODY))
+    crowded = PATH_BODY + "\n\n" + "\n\n".join(f"第{x}筆是 {n}%。" for x, n in zip("甲乙丙丁戊己庚辛壬癸子丑寅卯辰", range(45, 60)))
+    assert any("數字太多" in i for i in gate(crowded))
+    monkeypatch.setattr(ed.thinking_desk, "voice", lambda: "這些念頭在我腦子裡轉了很久，直到前陣子發生一件事")
+    assert any("照抄了語氣範本" in i for i in gate(PATH_BODY + "\n\n這些念頭在我腦子裡轉了很久，所以我去查了。"))
+
+
+def test_the_last_pass_only_changes_how_it_sounds():
+    piece = {"ok": True, "title": "做得快卻加不了薪", "subtitle": "副標", "body": PATH_BODY, "tries": 1}
+    text = lambda body: "做得快卻加不了薪\n副標\n\n" + body                                                       # noqa: E731
+    clean, bad = (lambda d: ([], d)), (lambda d: (["沒有依據：x"], d))                                             # noqa: E731
+    softer = PATH_BODY.replace("我一直覺得哪裡怪怪的", "可是我老是覺得哪裡怪怪的")
+    got = ed._loosen(piece, clean, lambda p: text(softer))
+    assert got["body"] == softer and got["before_loosen"] == PATH_BODY and got["ok"]
+    for raw, review in ((text(softer.replace("41%", "43%")), clean), (text(softer[:1500]), clean), (text(softer), bad), ("", clean)):
+        assert ed._loosen(piece, review, lambda p, raw=raw: raw) is piece                                           # 動到數字、變短、查出問題、沒回應：用原本的
+
+    def boom(p):
+        raise RuntimeError("quota")
+    assert ed._loosen(piece, clean, boom) is piece
+
+
+def test_a_number_that_reads_wrong_is_dropped_not_footnoted():
+    wrong = '{"wrong":[{"sentence":"主計總處的數字是 41%。","reader_thinks":"以為四成的人都加薪了","fix":"補一句說明"}],"clash":[]}'
+    calls = []
+    check = checker()
+    audit_ = lambda p: (calls.append(1) or (wrong if len(calls) == 1 else check(p))) if "事實查核員" in p else check(p)      # noqa: E731
+    fixes = []
+    fix = lambda p: fixes.append(p) or p.split("【文章】\n", 1)[1].split("\n\n【格式】")[0].split("\n\n第一行標題，")[0]          # noqa: E731
+    r = ed.write_essay({**BRIEF, **THOUGHT}, {"id": "B1", "text": "原話"}, None, {str(i): ROWS[:1] for i in range(1, 5)} | {"counter": []},
+                       chat=lambda p: "做得快卻加不了薪\n副標\n\n" + PATH_BODY, fix_chat=fix, audit_chat=audit_)
+    assert r["ok"] and "41%" not in r["body"] and not any("補一句說明" in p for p in fixes)                          # 沒有叫它補說明
+
+
+def test_the_headings_of_a_thinking_piece_are_not_rewritten():
+    new = desk("你做得更快，薪水呢？", heads=["省下的時間去了哪裡", "誰在決定這件事算數", "我還沒想通的那一段"])
+    piece = {**PIECE, "body": BODY.replace("## 第二個問題", "## 所以真正的問題是什麼")}                                 # 標題台不喜歡「所以」開頭
+    assert "## 誰在決定這件事算數" in ed.retitle(piece, "原話", chat=new, audit_chat=checker())["body"]
+    kept = ed.retitle(piece, "原話", chat=new, audit_chat=checker(), keep_heads=True)
+    assert kept["body"] == piece["body"] and kept["title"] == "你做得更快，薪水呢？"
 
 
 def test_the_headline_desk_names_the_article():
