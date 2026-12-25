@@ -56,7 +56,7 @@ SLOT_OF_WEEKDAY = {0: "money", 3: "work"}
 TICS = (("我原本以為", 1), ("對領薪水的人來說", 2), (r"這(?:也|就)?(?:代表|意味著|說明)", 2),
         (r"愣了一下|涼了一截|心裡一沉|(?:有點|覺得)沉重|倒抽一口|五味雜陳", 0))
 # 寫給寫手的備註漏進文章（2026-12-22：「這一段沒有直接拿來對照的統計數字，但…」）；其他種類用 style_gate 那一份
-BACKSTAGE = re.compile(r"這一?[段節](?:沒有|不放)|沒有直接.{0,8}(?:數據|數字|統計|資料)|(?:核對|對帳)過的數[據字]|審題|小標")
+BACKSTAGE = re.compile(r"挑選項|選項(?:原文|說明)|每日一題|這一?[段節](?:沒有|不放)|沒有直接.{0,8}(?:數據|數字|統計|資料)|(?:核對|對帳)過的數[據字]|審題|小標")
 RETELL = re.compile(r"影片|節目|訪談|專訪|來賓|主持人|講者|受訪者說|[Pp]odcast|播客|這一?集|這支片|逐字稿")
 
 
@@ -465,7 +465,9 @@ def revise_prompt(draft: tuple[str, str, str], issues: list[str], main: dict, su
 
 
 def spoken_dates(text: str, day: date) -> str:
-    """判斷庫的年月日換成他會講的說法。樣稿照抄成「我在 2026 年 4 月 17 日寫過」，很像在念檔案。"""
+    """判斷庫的年月日換成他會講的說法。樣稿照抄成「我在 2026 年 4 月 17 日寫過」，很像在念檔案。
+    每日一題的記法（他選的、選項原文、選項說明）也換掉：2026-12-26 試寫漏成「我以前挑選項的時候」。"""
+    text = re.sub(r"選項原文[；;，]?|選項說明[：:]", "", re.sub(r"他選的", "他的想法", text)).replace("（）", "")
     def say(m):
         try:
             return "最近" if (day - date(int(m[1]), int(m[2]), int(m[3]))).days <= 60 else "以前"
@@ -530,6 +532,9 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
         else:
             return [NO_ANSWER[0]], draft
         if hits:
+            named = [h for h in hits if re.search(rf"(?m)^##\s+{re.escape(h)}\s*$", draft[2])]
+            if named:                                    # 小標不能刪，請它換一個
+                return [f"小標「{h}」講了他沒說過的經歷，改成在講這件事本身，不要講他做過什麼" for h in named], draft
             # 編造的句子由程式刪，不交回去改：2026-12-22 同三句連退四輪都還在
             pruned = (*draft[:2], _prune(draft[2], hits))
             if pruned == draft:

@@ -452,6 +452,15 @@ def test_invented_scenes_are_cut_by_the_program_not_sent_back():
     assert r["ok"] and fake not in r["body"] and len(prompts) == 2 and "後面拿掉了一句" in prompts[1]             # 刪完請它接順一次
 
 
+def test_a_heading_about_something_he_never_did_is_renamed():
+    bad = BODY.replace("## 第二個問題", "## 我踩了同一個坑")
+    fixes = []
+    fix = lambda p: fixes.append(p) or "做得快卻加不了薪\n副標\n\n" + BODY                                           # noqa: E731
+    seen = lambda p: '["我踩了同一個坑"]' if "我踩了同一個坑" in p and "編造作者經歷" in p else checker()(p)                  # noqa: E731
+    r = ed.write_essay(BRIEF, {"id": "B1", "text": "原話"}, None, {"1": ROWS[:2], "2": [], "3": [], "counter": []}, chat=lambda p: "做得快卻加不了薪\n副標\n\n" + bad, fix_chat=fix, audit_chat=seen)
+    assert r["ok"] and "踩了" not in r["body"] and "小標「我踩了同一個坑」" in fixes[0]
+
+
 def test_the_hole_left_by_a_cut_is_smoothed_or_left_as_is():
     fake = "上星期主管把我叫進去談。"
     dirty = ESSAY.replace("我還沒想通的是", fake + "我還沒想通的是")
@@ -490,6 +499,13 @@ def test_nothing_goes_out_against_what_he_said():
     for stance, word in (('{"conflict":true,"with":"B1","why":"寫反了"}', "立場相反"), ("壞掉", "立場查核沒有回應")):
         r = ed.write_essay(dict(BRIEF), main, None, MATCHED, chat=lambda p: ESSAY, audit_chat=checker(stance=stance), judgments=judgments, tries=3)
         assert not r["ok"] and any(word in i for i in r["issues"])
+
+
+def test_the_daily_question_wording_never_reaches_the_writer():
+    raw = "- 他選的（2026-12-21）：照買 ETF；選項說明：房貸利率才 2% 多。\n- 2026-12-16｜立場：改觀了（選項原文；選項說明：瓶頸早就移到「定義需求」）｜更確定了（選項原文）"
+    said = ed.spoken_dates(raw, date(2026, 12, 26))
+    assert "選項" not in said and "他選的" not in said and "照買 ETF；房貸利率才 2% 多" in said and "改觀了（瓶頸早就移到「定義需求」）｜更確定了" in said
+    assert any("工作過程" in i for i in ed.check_essay("標題", "副標", BODY + "\n\n我以前挑選項的時候也是這樣。", allowed="41% 42%", judgment_text=""))
 
 
 def test_his_past_views_are_told_without_exact_dates():
