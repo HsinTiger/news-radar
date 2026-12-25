@@ -37,10 +37,10 @@ LIVE_ENV = "ESSAY_DESK_LIVE"
 COLUMN = "Hsin選觀點"
 FRESH_DAYS = 2                       # 跟得上時事的文章，發文前兩晚才寫；其他晚上補一篇不會過期的當後備
 MIN_CJK, MAX_CJK = 1200, 2600
-PATH_CJK = (2000, 5500)               # 走過思辨桌的文章：要看得到想法怎麼改變，太短只剩結論（主編 12-25 那篇 6,200 字）
+PATH_CJK = (2000, 7000)               # 走過思辨桌的文章：太短只剩結論（主編 12-25 那篇 6,200 字）。上限只擋離譜的：請模型縮短它縮不動，2026-12-26 試跑連退五輪都是同一個字數
 PATH_NUMBERS = 14                    # 同一種文章，正文裡不同的數字最多幾個；主編那篇幾乎沒有，其他放圖
 ROUGH_CJK = 900                      # 第一版至少要有這麼多字才值得修；不到就整篇重寫
-PATH_ROUGH = 2400                    # 走過思辨桌的長文，第一版短於這個數就換 agy 寫
+WHOLE_ROUGH = 2400                   # 要它一次寫完整篇時，短於這個數就換 agy 寫
 MIN_HEADS, MAX_HEADS, PATH_HEADS = 3, 5, (4, 7)
 MIN_ME = 3.0                         # 每千字幾次「我」。同行資料裡有用的是開頭就有「我」；密度只防整篇變報告（12-22 晚上為了 4.2 對 5 連退五輪）
 WRITE_TRIES, BRIEF_TRIES, NIGHTS_PER_BRIEF = 6, 3, 3
@@ -499,7 +499,7 @@ def _cjk(text: str) -> int:
     return len(re.findall(r"[\u4e00-\u9fff]", text))
 
 
-def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str, list[dict]], *, chat, audit_chat, fix_chat=None, judgments=(), tries: int = WRITE_TRIES) -> dict:
+def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str, list[dict]], *, chat, audit_chat, fix_chat=None, judgments=(), tries: int = WRITE_TRIES, whole: bool = False) -> dict:
     """第一版整篇寫，之後都拿上一版只修被點名的地方；改壞了就留著比較好的那一版。
 
     2026-12-22 試寫兩次都收不攏：每次沒過就整篇重寫，標題修好了換成字數不夠，字數夠了又換成副標太長。"""
@@ -512,8 +512,10 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
 
     def first(feedback):
         if brief.get("path"):
-            return thinking_desk.essay_prompt(brief, main, support, material, sample=thinking_desk.voice(), feedback=feedback)
-        return essay_prompt(brief, main, support, material, feedback)
+            if whole:
+                return chat(thinking_desk.essay_prompt(brief, main, support, material, sample=thinking_desk.voice(), feedback=feedback))
+            return thinking_desk.write_in_halves(brief, main, support, material, sample=thinking_desk.voice(), chat=chat, feedback=feedback)
+        return chat(essay_prompt(brief, main, support, material, feedback))
 
     def review(draft):
         """回 (問題, 稿子)。沒有依據的本人陳述先整句刪掉；刪掉的地方記在 cuts，等一下請它接順。"""
@@ -561,7 +563,7 @@ def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str
             if best is not None and all(i in NO_ANSWER for i in best_issues):
                 raw = "\n".join((*best[:2], "", best[2]))              # 稿子沒問題，是查核的模型沒回應：同一版再查一次
             else:
-                raw = (chat(first(feedback=[] if n == 1 else issues)) if best is None
+                raw = (first(feedback=[] if n == 1 else issues) if best is None
                        else fix_chat(revise_prompt(best, best_issues, main, support, material, path=bool(brief.get("path")))))
         except Exception as exc:                         # noqa: BLE001
             issues = [f"呼叫模型失敗：{str(exc)[:100]}"]
@@ -825,7 +827,7 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
         todo["nights"] = NIGHTS_PER_BRIEF            # 研究回來的東西撐不起這個題目：明晚換一題，不要硬寫
         save()
         return {"status": "no_research", "question": todo["question"], "verified": len(rows)}
-    drafts = [saved["piece"]] if saved else [write_essay(todo, main, support, matched, chat=write_chat or _write_chat, fix_chat=write_chat or _fix_chat, audit_chat=audit_chat, judgments=judgments) for _ in range(DRAFTS)]
+    drafts = [saved["piece"]] if saved else [write_essay(todo, main, support, matched, chat=write_chat or _write_chat, fix_chat=write_chat or _fix_chat, audit_chat=audit_chat, judgments=judgments, whole=i % 2 == 1) for i in range(DRAFTS)]
     done = [d for d in drafts if d["ok"]]
     if not done:
         return {"status": "failed", "question": todo["question"], "issues": drafts[-1]["issues"]}
@@ -866,7 +868,7 @@ def _think(brief: dict, main: dict, support: dict | None, rows: list[dict], judg
 def _write_chat(prompt: str) -> str:
     """第一版先給 Gemini 網頁版。它常寫得短一點，夠當底稿就收，後面再補；太短才換 agy。"""
     from src import gemini_web
-    with gemini_web.need_chars(PATH_ROUGH if "【我想通的順序" in prompt else ROUGH_CJK):
+    with gemini_web.need_chars(WHOLE_ROUGH if thinking_desk.WHOLE in prompt else ROUGH_CJK):
         return jd._default_chat(prompt)
 
 

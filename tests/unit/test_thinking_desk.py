@@ -128,14 +128,27 @@ def test_a_broken_or_silent_model_falls_back_to_the_old_way(tmp_path):
     assert td.think(dict(BRIEF), MAIN, None, "m", [], ask=quiet, push=desk()[1], root=tmp_path) is None      # 討論是空的，整理得再漂亮也不算
 
 
+def written():
+    return {**BRIEF, "path": path(), "talk": [["Hsin", "問"], ["助手", "答"]], "hook": {"what": "央行升息", "date": "2026-12-17"}}
+
+
 def test_the_writer_follows_the_change_of_mind():
-    brief = {**BRIEF, "path": path(), "talk": [["Hsin", "問"], ["助手", "答"]], "hook": {"what": "央行升息", "date": "2026-12-17"}}
-    p = td.essay_prompt(brief, MAIN, SUPPORT, "【數據】", sample="（語氣範本）")
+    p = td.essay_prompt(written(), MAIN, SUPPORT, "【數據】", sample="（語氣範本）")
     for s in path()["steps"]:
         assert s["head"] in p and f"{s['first']} → {s['turn']} → {s['claim']}" in p
     assert "央行升息" in p and "收尾，出事的時候誰要收拾" in p and "（語氣範本）" in p and "【助手】\n答" in p
     assert "經歷只有這些" in p and "加不加班" in p and "不要一開頭就宣布結論" in p and "不用搞得像分析師" in p
-    assert "上一版的問題" not in p and "- 太短" in td.essay_prompt(brief, MAIN, None, "", sample="", feedback=["太短"])
+    assert td.WHOLE in p and "這次先從開頭" not in p and "第一行標題" in p
+    assert "上一版的問題" not in p and "- 太短" in td.essay_prompt(written(), MAIN, None, "", sample="", feedback=["太短"])
+
+
+def test_the_web_version_writes_it_in_two_halves():
+    log, answers = [], ["標題\n副標\n\n開頭。\n\n## 前半的小標\n\n前半。", "標題又寫一次\n\n## 後半的小標\n\n後半。"]
+    raw = td.write_in_halves(written(), MAIN, None, "", sample="", chat=lambda p: log.append(p) or answers[len(log) - 1], feedback=["太短"])
+    assert raw == "標題\n副標\n\n開頭。\n\n## 前半的小標\n\n前半。\n\n## 後半的小標\n\n後半。"
+    heads = [s["head"] for s in path()["steps"]]
+    assert f"寫到「{heads[1]}」那一步為止" in log[0] and "不要收尾" in log[0] and f"從「{heads[2]}」那一步開始寫到最後" in log[1]
+    assert "【前面已經寫好的】\n標題" in log[1] and "不要標題和副標" in log[1] and all(td.WHOLE not in p and "- 太短" in p for p in log)
 
 
 def test_the_sample_is_the_whole_article_without_the_scene_gemini_made_up(tmp_path):

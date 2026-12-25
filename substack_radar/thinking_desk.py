@@ -230,17 +230,45 @@ def think(brief: dict, main: dict, support: dict | None, material: str, judgment
             "outline": [{"head": s["head"], "claim": s["claim"], "need": s["turn"]} for s in p["steps"]]}
 
 
-def essay_prompt(brief: dict, main: dict, support: dict | None, material: str, *, sample: str, feedback=()) -> str:
-    """照他 12-25 真正下的指令寫：貼範本、講清楚是誰在想事情、要什麼感覺。
+WHOLE = "整篇三千五百字左右，一次寫完。"          # 寫手看到這句就要給長文；網頁版寫不了這麼長，會換 agy
 
-    第一版列了二十幾條規定，Gemini 只寫得出一千二百字的大綱；他那次三句話，它寫了六千字。該守的線由程式在後面檢查。"""
+
+def write_in_halves(brief: dict, main: dict, support: dict | None, material: str, *, sample: str, chat, feedback=()) -> str:
+    """分兩次寫：先寫前半，再看著前半接後半。
+
+    Gemini 網頁版一次大約只寫一兩千字，字數怎麼要求都一樣（2026-12-26 試了三種說法）。
+    盲測：分兩次最好讀，agy 一次寫四千字最有深度，分三次兩邊都沒有。所以一篇這樣寫、一篇一次寫完，再挑。"""
+    cut = (len(brief["path"]["steps"]) + 1) // 2
+    ask = lambda **k: str(chat(essay_prompt(brief, main, support, material, sample=sample, feedback=feedback, **k)) or "").strip()      # noqa: E731
+    front = ask(stop=cut)
+    back = ask(start=cut, done=front)
+    at = re.search(r"(?m)^## ", back)
+    return front + "\n\n" + (back[at.start():] if at else back)               # 後半有時又從標題寫起，從第一個小標接
+
+
+def essay_prompt(brief: dict, main: dict, support: dict | None, material: str, *, sample: str, feedback=(), start: int = 0, stop: int | None = None, done: str = "") -> str:
+    """照他 12-25 真正下的指令寫：貼範本、講清楚是誰在想事情、要什麼感覺。start、stop＝這次寫第幾步到第幾步（都不給就整篇一次寫完），done＝前面已經寫好的。
+
+    第一版列了二十幾條規定，Gemini 只寫得出一千二百字的大綱；拿掉之後才寫得開。該守的線由程式在後面檢查。"""
     p, hook = brief["path"], brief.get("hook") or {}
+    heads = [s["head"] for s in p["steps"]]
+    length = WHOLE if stop is None and not done else "整篇大約四千字，分兩次寫。"
+    if done:
+        ending = f"""【前面已經寫好的】
+{done}
+
+接著往下寫，從「{heads[start]}」那一步開始寫到最後，包括最強的反對、回到我自己、還沒把握的地方。大約兩千字。前面講過的例子、數字、句子不要再講一次，也不要先回顧前面。
+
+不要標題和副標，直接從小標開始，小標用「## 」開頭。台灣繁體中文，只給我這一段的正文。"""
+    else:
+        first = f"這次先從開頭寫到「{heads[stop - 1]}」那一步為止，大約兩千字。停在那裡就好，不要收尾，也不要預告後面會講什麼。\n\n" if stop else ""
+        ending = f"""{first}第一行標題（15 字以內，像我會講的話），第二行副標（30 字以內），空一行後正文，小標用「## 」開頭。台灣繁體中文，只給我成品。"""
     steps = "\n".join(f"{i}. {s['head']}：{s['first']} → {s['turn']} → {s['claim']}" for i, s in enumerate(p["steps"], 1))
     return f"""我們剛剛把「{brief['question']}」這件事討論完了，對話在下面。參考我自己寫的這篇文章當範本，把我們的討論寫成一篇帶有獨立觀點的文章，用我的第一人稱。
 
 不用搞得像分析師。我是在科技業上班、領薪水的人，這是我在來回思辯的過程當中，把反思寫下來。所以整篇的邏輯比較像是：我看到外面都這樣講，心裡有點拉扯；我反過來想，有沒有可能是另一回事；想到一個答案，發現它會撞牆；再換一個角度，用我自己的那把尺，重新看一遍具體的人；最後回到我自己身上，也老實寫下我還沒把握的地方。
 
-篇幅三千到四千字，跟範本一樣有很多短段落，該講透的地方就講透。觀點要慢慢長出來，不要一開頭就宣布結論。讀者是二十五到四十歲、領薪水、想翻身的人，不是業內專家。
+{length}跟範本一樣有很多短段落，該講透的地方就講透。觀點要慢慢長出來，不要一開頭就宣布結論。讀者是二十五到四十歲、領薪水、想翻身的人，不是業內專家。
 
 每講一個道理，就放一個讀者一看就懂的具體情況，寫成很多人都碰過的事，不要寫成我某一天發生的事。用我當面跟朋友講的說法，像「溢價、敘事、權責、賽道、槓桿、賦能、話語權」這種字我平常不會講。
 
@@ -268,7 +296,7 @@ def essay_prompt(brief: dict, main: dict, support: dict | None, material: str, *
 
 很容易有 AI 感的東西拿掉，像很喜歡用冒號、破折號、條列、粗體、「不是…而是…」、最後來一句金句，都寫成一般人講話的樣子。不要提到影片、節目、訪談，也不要提到這段討論。
 
-第一行標題（15 字以內，像我會講的話），第二行副標（30 字以內），空一行後正文，四到六個小標用「## 」開頭。台灣繁體中文，只給我成品。""" + (
+{ending}""" + (
         "\n\n上一版的問題，這次改掉：\n" + "\n".join(f"- {f}" for f in feedback) if feedback else "")
 
 

@@ -371,6 +371,15 @@ def test_a_bad_writing_night_does_not_cost_the_thinking(tmp_path):
     assert thought == [1]                                                                                           # 第二晚照同一條路寫，不重想
 
 
+def test_the_two_drafts_are_written_in_two_different_ways(tmp_path):
+    asked = []
+    whole = "做得快卻加不了薪\n副標\n\n" + PATH_BODY.replace("41%。", "41%，另一項是 42%。")
+    front, back = whole.split("## 第三個問題")[0].strip(), "## 第三個問題" + whole.split("## 第三個問題")[1]
+    writer = lambda p: asked.append("整篇" if ed.thinking_desk.WHOLE in p else "後半" if "【前面已經寫好的】" in p else "前半" if "這次先從開頭" in p else "修") or {"整篇": whole, "前半": front, "後半": back}.get(asked[-1], whole)      # noqa: E731
+    r, pushed, _ = prep(tmp_path, chat=chat(matches={"1": ["R1", "R2"], "2": ["R3"], "3": ["R4"], "4": [], "counter": ["R5"]}), write_chat=writer, think=lambda *a: dict(THOUGHT))
+    assert r["status"] == "ready" and pushed and [a for a in asked if a != "修"] == ["前半", "後半", "整篇"]
+
+
 def test_when_the_thinking_fails_the_old_way_still_delivers(tmp_path):
     log = []
     r, pushed, _ = prep(tmp_path, chat=chat(log=log), write_chat=chat(log=log), think=lambda *a: None)
@@ -380,7 +389,7 @@ def test_when_the_thinking_fails_the_old_way_still_delivers(tmp_path):
 def test_thinking_pieces_have_room_but_few_numbers(monkeypatch):
     gate = lambda body, **k: ed.check_essay("做得快卻加不了薪", "副標", body, allowed=" ".join(f"{n}%" for n in range(41, 80)), judgment_text="", brief={**BRIEF, **THOUGHT})      # noqa: E731
     assert gate(PATH_BODY) == []
-    assert any("字數" in i and "2000–5500" in i for i in gate(BODY)) and any("小標 3 個" in i for i in gate(BODY))
+    assert any("字數" in i and "2000–7000" in i for i in gate(BODY)) and any("小標 3 個" in i for i in gate(BODY))
     crowded = PATH_BODY + "\n\n" + "\n\n".join(f"第{x}筆是 {n}%。" for x, n in zip("甲乙丙丁戊己庚辛壬癸子丑寅卯辰", range(45, 60)))
     assert any("數字太多" in i for i in gate(crowded))
     monkeypatch.setattr(ed.thinking_desk, "voice", lambda: "這些念頭在我腦子裡轉了很久，直到前陣子發生一件事")
@@ -410,7 +419,7 @@ def test_a_number_that_reads_wrong_is_dropped_not_footnoted():
     fixes = []
     fix = lambda p: fixes.append(p) or p.split("【文章】\n", 1)[1].split("\n\n【格式】")[0].split("\n\n第一行標題，")[0]          # noqa: E731
     r = ed.write_essay({**BRIEF, **THOUGHT}, {"id": "B1", "text": "原話"}, None, {str(i): ROWS[:1] for i in range(1, 5)} | {"counter": []},
-                       chat=lambda p: "做得快卻加不了薪\n副標\n\n" + PATH_BODY, fix_chat=fix, audit_chat=audit_)
+                       chat=lambda p: "做得快卻加不了薪\n副標\n\n" + PATH_BODY, fix_chat=fix, audit_chat=audit_, whole=True)
     assert r["ok"] and "41%" not in r["body"] and not any("補一句說明" in p for p in fixes)                          # 沒有叫它補說明
 
 
