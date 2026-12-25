@@ -628,6 +628,58 @@ def test_research_only_starts_with_neon_and_the_tool_on(monkeypatch, flips, ok):
             g._ready_for_research(page, "Neon")
 
 
+class _Menu:
+    """假的模式選單：按鈕顯示現在的模型，點選項才會換。"""
+
+    def __init__(self, items, now="自動"):
+        self.items, self.now = items, now
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+    def locator(self, sel):
+        from src import gemini_web as g
+        page = self
+
+        class L:
+            first = property(lambda self: self)
+            hit = None
+
+            def wait_for(self, timeout=0):
+                pass
+
+            def inner_text(self, timeout=0):
+                return page.now
+
+            def filter(self, has_text=None):
+                self.hit = next((i for i in page.items if (has_text.search(i) if hasattr(has_text, "search") else has_text in i)), None)
+                return self
+
+            def click(self, timeout=0):
+                if sel == g.SEL_MODE_ITEM:
+                    if self.hit is None:
+                        raise TimeoutError("選單裡找不到")
+                    page.now = self.hit.split()[-1]
+        return L()
+
+
+@pytest.mark.parametrize("names", [["根據需求調整回覆 自動", "全天候貼心協助 Helium", "深入分析 Neon"], ["根據需求調整回覆 自動", "全天候貼心協助 氦", "深入分析 氖"]])
+def test_the_model_menu_works_in_either_language(monkeypatch, names):
+    """2026-12-26：Google 把「氦」改成「Helium」，深度研究因此點不到模型。"""
+    from src import gemini_web as g
+    for mode, shown in (("氦", names[1].split()[-1]), ("Neon", names[2].split()[-1]), ("Carbon", names[2].split()[-1])):
+        page = _Menu(names)
+        g._pick_mode(page, mode)
+        assert page.now == shown
+        g._pick_mode(page, mode)                                                    # 已經是它就不用再點
+        assert page.now == shown
+    page = _ResearchPage(0)
+    page.mode, page.tool = "Helium", True
+    g._ready_for_research(page, "氦")                                               # 送出前的檢查也要認得
+    with pytest.raises(TimeoutError):
+        g._pick_mode(_Menu(["自動"]), "氦")
+
+
 def test_research_checks_everything_before_sending():
     import inspect
     from src import gemini_web as g

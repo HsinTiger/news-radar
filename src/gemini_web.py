@@ -440,17 +440,26 @@ def _check_blocked(page, *, deep: bool = False) -> None:
         raise GeminiWebUnavailable("專用 Chrome 沒登入 Gemini", "login")
 
 
+# 選單上的名字 Google 會中英文換來換去：2026-12-26「氦」變成「Helium」，程式找不到，深度研究整個做不成。兩種都認。
+SHOWN_AS = {"氦": ("氦", "Helium"), "Neon": ("Neon", "氖"), "Carbon": ("Carbon", "碳")}
+
+
+def _name_re(mode: str) -> re.Pattern:
+    return re.compile("|".join(re.escape(n) for n in SHOWN_AS.get(mode, (mode,))), re.I)
+
+
 def _pick_mode(page, mode: str) -> None:
     want = "Neon" if mode == "Carbon" else mode      # Carbon 是 Ultra 才有（選單上是升級廣告），Pro 帳號用 Neon
+    name = _name_re(want)
     btn = page.locator(SEL_MODE_BTN).first
     btn.wait_for(timeout=15_000)
-    if want in (btn.inner_text(timeout=5_000) or ""):
+    if name.search(btn.inner_text(timeout=5_000) or ""):
         return
     btn.click()
     page.wait_for_timeout(800)
-    page.locator(SEL_MODE_ITEM).filter(has_text=want).first.click(timeout=8_000)
+    page.locator(SEL_MODE_ITEM).filter(has_text=name).first.click(timeout=8_000)
     page.wait_for_timeout(800)
-    if want not in (page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or ""):
+    if not name.search(page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or ""):
         raise GeminiWebUnavailable(f"模式切不到「{want}」", "error")
 
 
@@ -608,7 +617,7 @@ def _ready_for_research(page, mode: str, tries: int = 3) -> None:
     所以兩邊都設好之後再一起檢查，不成立就重來；三次都不成立就不送。"""
     shown, on = "", False
     for _ in range(tries):
-        if mode not in (page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or ""):
+        if not _name_re(mode).search(page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or ""):
             _pick_mode(page, mode)
             _pick_thinking(page, RESEARCH_THINKING if mode == "Neon" else "")
         if "Deep Research" not in (page.evaluate(JS_ACTIVE_TOOLS) or ""):
@@ -616,7 +625,7 @@ def _ready_for_research(page, mode: str, tries: int = 3) -> None:
         for _ in range(6):                                    # 小標籤要一兩秒才出現
             shown = re.sub(r"\s+", " ", page.locator(SEL_MODE_BTN).first.inner_text(timeout=5_000) or "").strip()
             on = "Deep Research" in (page.evaluate(JS_ACTIVE_TOOLS) or "")
-            if on and mode in shown:
+            if on and _name_re(mode).search(shown):
                 print(f"[GeminiWeb] 🔎 深度研究，模型 {shown}")
                 return
             page.wait_for_timeout(700)
