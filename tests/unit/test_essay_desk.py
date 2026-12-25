@@ -396,6 +396,14 @@ def test_thinking_pieces_have_room_but_few_numbers(monkeypatch):
     assert any("照抄了語氣範本" in i for i in gate(PATH_BODY + "\n\n這些念頭在我腦子裡轉了很久，所以我去查了。"))
 
 
+def test_a_thinking_piece_may_open_with_what_everyone_says():
+    gate = lambda body: ed.check_essay("做得快卻加不了薪", "副標", body, allowed="41%", judgment_text="", brief={**BRIEF, **THOUGHT})      # noqa: E731
+    later = "外面都這樣講。\n\n新聞也這樣寫。\n\n" + PATH_BODY
+    never = "外面都這樣講。\n\n新聞也這樣寫。\n\n大家都點頭。\n\n沒有人懷疑。\n\n" + PATH_BODY
+    assert gate(later) == [] and any("前四段" in i for i in gate(never))
+    assert any("前兩段" in i for i in ed.check_essay("做得快卻加不了薪", "副標", "外面都這樣講。\n\n新聞也這樣寫。\n\n" + BODY, allowed="41% 42%", judgment_text=""))
+
+
 def test_the_last_pass_only_changes_how_it_sounds():
     piece = {"ok": True, "title": "做得快卻加不了薪", "subtitle": "副標", "body": PATH_BODY, "tries": 1}
     text = lambda body: "做得快卻加不了薪\n副標\n\n" + body                                                       # noqa: E731

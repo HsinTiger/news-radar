@@ -394,6 +394,11 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
     if not few <= len(heads) <= many:
         keep.append(f"小標 {len(heads)} 個，要 {few}–{many} 個")
     if path:
+        # 這種文章從「外面怎麼說」寫起，「我」晚一點才出現；主編自己那篇前兩段也沒有。照舊規則退稿，模型三輪都改不動
+        keep = [i for i in keep if not i.startswith("開頭前兩段")]
+        opening = [p for p in re.split(r"\n\s*\n", plain) if p.strip()][:4]
+        if not any("我" in p for p in opening):
+            keep.append("開頭前四段都沒有「我」：在講完外面怎麼說之後，補一句我自己為什麼覺得怪")
         distinct = {n for n in research_pack._nums(plain) if not re.fullmatch(r"(?:19|20)\d\d", n)}
         if len(distinct) > PATH_NUMBERS:
             keep.append(f"數字太多（{len(distinct)} 個，最多 {PATH_NUMBERS} 個）：每一節留最有感的一個，其他的整句拿掉，圖裡會有")
