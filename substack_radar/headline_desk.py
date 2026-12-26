@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-TITLE_MAX = 18
+TITLE_MAX = 20
 
 # 標題寫法（2026-12-01 主編排序 C > B > A，配重照偏好）
 STYLE_WEIGHTS = {"question": 0.5, "me": 0.3, "you": 0.2}
@@ -44,7 +44,9 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 副標：{subtitle}
 
 【一】寫 6 個標題候選，依序三種寫法（2026-12-01 主編定案；中文 Substack 284 個頻道、5,702 篇的數據：
-標題有「我」或「你」的讚數約多 13%，單純用問句沒有加分，放數字的約少一成）：
+標題有「我」或「你」的讚數約多 13%，單純用問句沒有加分，放數字的約少一成）。
+標題就是你傳訊息給朋友、說你寫了一篇什麼的那一句，越像平常講話越好。主編喜歡的是「你準備好面對超級武器了嗎？」「AI 把字都潤順了，你的經驗還值錢嗎？」這種；
+不喜歡「AI 改字零成本，誰敢簽字？」這種，前後像兩張便條紙黏在一起，唸起來是斷的。
 - 第 1–3 個「直球問題」：一句話問出這篇真正在回答的大問題，短、直接，**一定要有「你」或「我」**，問到一個人身上。
   例：「你花得少，就是過得差嗎？」「你的公司會輸給 AI 嗎？」「我還該相信綠燈嗎？」
   「你」「我」要在句子裡有作用（誰的錢、誰的工作、誰的決定），不要硬塞在句首。
@@ -54,14 +56,15 @@ _PROMPT = """你是一份中文電子報的資深總編輯，替下面這篇已�
 - 第 6 個「如果你是……」：點名讀者的處境，再問一個跟他切身相關的決定。
   例：「如果你不是富二代，該不該買房？」「如果你包月用 AI 助理，該擔心什麼？」
 共同規則：
-- 6–16 個字，一口氣讀完的一句話；盡量不要用逗號拆成兩段，不要「拆完……才懂」「看完我才發現」這種交代過程的寫法。
+- 6–18 個字，一口氣讀完的一句話；要用逗號，後半句就要很自然地接上前半句。不要「拆完……才懂」「看完我才發現」這種交代過程的寫法。
+- 最多一個比喻，最好沒有。不要「你以為……，其實……」「大家都在……，卻……」這種每篇都能套的對比。
 - 可以有點刺：「會輸嗎」「該怕嗎」「你的命運」「代價」這類字可以用，但文章一定要撐得住，不誇大事實。
 - 不放數字、股票代號、英文縮寫、【】。不用套路句型：「X 不只想賣 Y，它開始……」「買的不是 A，而是 B」「不是 X，是 Y」。
 - 用常見的字，不用抽象詞（悖論、範式、本質、維度、賦能、敘事、機制……）：用字越簡單，點的人越多。
 - 不要冒號、不要「｜」、不要節目名、不要問「你知道嗎」這類空問句；英文詞一律完整，不要截斷。
 - 不要「震驚」「必看」「竟然」「99% 的人」這類標題黨字眼。
 - 標題要講這篇的主線（寫手原本的標題在講的那件事），不能拿文中一個支線案例或細節當標題。
-每種寫法裡把你認為點閱率最高的放在那一組第一個；best 填全部 6 個裡你最看好的序號（1–6）。
+{recent}每種寫法裡把你認為點閱率最高的放在那一組第一個；best 填全部 6 個裡你最看好的序號（1–6）。
 
 【二】寫「30 秒看重點」三條，每條 ≤40 字：
 - 只滑到這裡就離開的讀者，也能帶走這篇最重要的三件事。
@@ -108,7 +111,9 @@ _TITLE_TICKER = re.compile(r"(?<![A-Za-z])[A-Z]{3,5}(?![A-Za-z])")
 _TITLE_CLICHES = (
     re.compile(r"不只.{0,8}[，,].{0,4}(?:它)?開始"),
     re.compile(r"買的不是.{0,12}而是"),
-    re.compile(r"不是.{1,12}[，,]\s*(?:而)?是"),
+    re.compile(r"不是.{1,14}[，,].{0,5}是"),
+    re.compile(r"以為.{2,16}[，,].{0,3}其實"),
+    re.compile(r"大家都在.{2,14}[，,].{0,3}卻"),
 )
 
 
@@ -123,7 +128,8 @@ def title_ok(title: str) -> bool:
         return False
     if re.search(r"[：:｜|【】]", t):
         return False
-    return not any(p.search(t) for p in _TITLE_CLICHES)
+    from substack_radar.line_break import choppy
+    return not choppy(t) and not any(p.search(t) for p in _TITLE_CLICHES)
 
 
 SUB_MIN, SUB_MAX = 15, 40   # 2026-12-01 主編選「一刀反差句」：短、不必第一人稱
@@ -243,11 +249,13 @@ def apply_subheads(body: str, new_heads: list) -> tuple[str, int]:
     return _SUBHEAD.sub(repl, body), changed
 
 
-def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm: str | None = None) -> dict:
+def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm: str | None = None, recent=()) -> dict:
     """回 {"title": 新標題或 None, "subtitle": 新副標或 None, "key_points": [..], "title_arm": .., "title_style": ..}。chat(prompt)->str 可注入測試。
 
     標題實驗（2026-11-20，主編：張力要多少交給實驗數據決定）：每篇由 reader_signals.title_arm 抽「有張力／中性」
-    其中一組，從那組的候選裡挑；那組沒有合格的才用另一組。title_style 記實際用上的那一組，每週報表拿去比讀者數。"""
+    其中一組，從那組的候選裡挑；那組沒有合格的才用另一組。title_style 記實際用上的那一組，每週報表拿去比讀者數。
+
+    recent：最近用過的標題，提醒寫手別再用同一個句型（12 月有四篇都是「你的 X 扛得住 Y 嗎」）。"""
     if chat is None:
         # 包裝是寫作的活，跟寫稿同一個順序（Haiku 優先）。原本固定用閘道稽核模型，
         # 2026-11-16 實測一次要 617 秒；Haiku 不到一分鐘。
@@ -260,7 +268,9 @@ def polish(*, title: str, subtitle: str, body: str, column: str, chat=None, arm:
 
         heads = [h for _, h in _SUBHEAD.findall(body or "")]
         listed = "\n".join(f"{i}. {h}" for i, h in enumerate(heads, 1)) or "（沒有小標）"
+        used = [str(r).split("｜")[0] for r in recent if r][-10:]
         prompt = _PROMPT.format(column=column or "—", title=title, subtitle=subtitle or "",
+                                recent=f"- 最近用過的，句型別重複：{'、'.join(f'「{u}」' for u in used)}\n" if used else "",
                                 subheads=listed, route_n=len(heads), bold_gaps=_bold_gap_request(body),
                                 body=(body or "")[:14000])
         if os.getenv("SUBSTACK_ROUTE_MAP", "1") != "1":

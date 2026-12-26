@@ -14,10 +14,10 @@ BODY = "我原本以為漲價只是一家公司的事。Infineon 三個月內第
 
 # ---------- 標題 ----------
 def test_title_rules():
-    assert hd.TITLE_MAX == 18
+    assert hd.TITLE_MAX == 20
     assert hd.title_ok("我以為漲價只是一家公司的事")
     assert hd.title_ok("錯過上一波的人更該盯這條線")           # 13 字
-    assert not hd.title_ok("一二三四五六七八九十一二三四五六七八九")  # 19 字
+    assert not hd.title_ok("一二三四五六七八九十" * 2 + "一")         # 21 字
     assert hd.title_ok("三個月漲兩次價的人")                      # 中文數字可以，阿拉伯數字不行
     assert not hd.title_ok("漲了 2 次價，誰先受益")
     assert not hd.title_ok("NVDA 換人之後怎麼看")
@@ -85,3 +85,31 @@ def test_polish_replaces_old_subtitle_with_valid_new_one():
     out = hd.polish(title="原標題", subtitle=old, body=BODY, column="賺錢有道",
                     chat=lambda p: json.dumps(reply, ensure_ascii=False))
     assert out["subtitle"] == new_sub
+
+
+# ---------- 唸起來要順（2026-12-26） ----------
+
+def test_two_slips_of_paper_are_not_a_title():
+    """主編：「前兩個字跟後兩個字是分開的，沒有語義的連貫性」。"""
+    for bad in ("改字零成本，誰敢簽字？", "部長硬扛護航，台廠卻先被查"):
+        assert not hd.title_ok(bad)
+    for good in ("你準備好面對超級武器了嗎？", "AI 把字都潤順了，你的經驗還值錢嗎？", "如果你不是富二代，該不該買房？", "後來我才知道，加班換來的不是升遷"):
+        assert hd.title_ok(good)
+
+
+def test_contrast_molds_are_not_titles():
+    """2026-12-26 試寫時跑出來的，每一篇都能套。"""
+    for bad in ("你其實不是怕少賺，你怕的是同時斷掉", "你以為在幫公司擋子彈，其實沒人敢簽字", "大家都在喊快，卻沒人算過帳"):
+        assert not hd.title_ok(bad), bad
+
+
+def test_recent_titles_are_named_so_the_same_mold_is_not_reused():
+    import json
+    seen = []
+    reply = json.dumps({"titles": ["你敢讓機器人進家門嗎？"], "best": 1, "key_points": [], "note": "", "subheads": []}, ensure_ascii=False)
+    ask = lambda p: seen.append(p) or reply                                                       # noqa: E731
+    args = dict(title="機器人進家門", subtitle="", body="家用機器人想進家門。", column="c", chat=ask)
+    hd.polish(**args)
+    hd.polish(**args, recent=["很舊的標題"] + [f"你的東西 {i} 扛得住嗎｜Hsin選觀點" for i in range(10)])
+    assert "最近用過的" not in seen[0] and "便條紙" in seen[0]
+    assert "「你的東西 9 扛得住嗎」" in seen[1] and "Hsin選觀點" not in seen[1] and "很舊的標題" not in seen[1]

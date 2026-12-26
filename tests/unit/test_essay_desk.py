@@ -1,5 +1,6 @@
 """審題台（2026-12-22 主編）：每篇自己審題；影片只是起點，內容不進寫手；備兩篇，發文日挑一篇。"""
 import json
+import re
 import plistlib
 import random
 from datetime import date
@@ -158,7 +159,8 @@ def test_bad_briefs_are_sent_back(change, word):
 @pytest.mark.parametrize("body, word", [
     (BODY.replace("我以前覺得", "那集節目裡的來賓說，我以前覺得", 1), "轉述"), (BODY.replace("41%", "99%"), "數字 99"), (BODY.replace("## 第二個問題\n\n", "").replace("## 第三個問題\n\n", ""), "小標"),
     (BODY[:700], "字數"), (BODY + "\n\n上個月我被主管叫去談。", "沒有依據"), (BODY.replace("## 第一個問題", "## 第一個問題：為什麼"), "冒號"),
-    (BODY + "\n\n我原本以為這樣就好。\n\n我原本以為那樣就好。", "我原本以為"), (BODY + "\n\n看到這裡我愣了一下。", "罐頭情緒"),
+    (BODY + "\n\n我原本以為這樣就好。\n\n我原本以為那樣就好。", "我原本以為"), (BODY + "\n\n很多人碰過的情況是這樣。" * 3, "的情況是"), (BODY + "\n\n你可能會皺眉頭問，那怎麼辦。\n\n你大概會皺起眉頭說不對。", "皺眉"),
+    (BODY + "\n\n你可能會問，那怎麼辦。" * 4, "你可能會問"), (BODY + "\n\n看到這裡我愣了一下。", "罐頭情緒"),
     (BODY + "\n\n這一段沒有直接拿來對照的統計數字，但我覺得很清楚。", "工作過程"), (BODY + "\n\n我在提供的資料裡看到這件事。", "工作過程"),
     (BODY + "\n\n品傳媒轉引央行統計，我看了一下。", "出處"), (BODY + "\n\nyuantatop.com整理的統計，我看了一下。", "網站名稱"),
     (BODY + "\n\n指數是 41，季增 42%，年減 41%，基期 42，再看 41 倍。", "塞了 5 個數字"),
@@ -196,11 +198,11 @@ def write(outputs, tries=6, **kw):
 
 
 def test_later_rounds_fix_the_previous_draft_instead_of_starting_over():
-    long_title = ESSAY.replace("做得快卻加不了薪", "我做得比別人快很多但是還是加不了薪水的原因", 1)
+    long_title = ESSAY.replace("做得快卻加不了薪", "我做得比別人快很多但是過了三年還是加不了薪水的原因到底出在哪裡", 1)
     r, prompts = write([long_title, ESSAY])
     assert r["ok"] and r["tries"] == 2 and r["title"] == "做得快卻加不了薪"
     assert "【論證的階梯" in prompts[0] and "只改被點名的地方" in prompts[1]
-    assert "標題要 15 字以內" in prompts[1] and PARAS[3] in prompts[1] and "https://s/1" in prompts[1]              # 帶著上一版和核對過的數據
+    assert "標題要 20 字以內" in prompts[1] and PARAS[3] in prompts[1] and "https://s/1" in prompts[1]              # 帶著上一版和核對過的數據
 
 
 @pytest.mark.parametrize("before, after", [
@@ -219,7 +221,7 @@ def test_he_never_said_he_is_that_kind_of_person():
 
 
 def test_a_worse_revision_is_thrown_away():
-    long_title = ESSAY.replace("做得快卻加不了薪", "我做得比別人快很多但是還是加不了薪水的原因", 1)
+    long_title = ESSAY.replace("做得快卻加不了薪", "我做得比別人快很多但是過了三年還是加不了薪水的原因到底出在哪裡", 1)
     worse = long_title.replace("我想弄清楚籌碼到底在哪裡", "副標" * 20, 1).replace("41%", "99%")
     r, prompts = write([long_title, worse, ESSAY])
     assert r["ok"] and r["tries"] == 3 and "99%" not in prompts[2] and prompts[2] == prompts[1]
@@ -346,6 +348,17 @@ PARAS += ["，".join("我" + "".join(_R.sample(_POOL, 15)) for _ in range(4)) + 
 PATH_BODY = "\n\n".join(["外面都說會用工具就會加薪，我一直覺得哪裡怪怪的。"] + [f"## 第{x}個問題\n\n" + "\n\n".join(PARAS[k * 9:k * 9 + 9]) for k, x in enumerate("一二三四")] + ["主計總處的數字是 41%。我還沒想通的是，這個差距會停在哪裡？"])
 
 
+def glue(body):
+    """小標還在，小標之間的段落全黏成一塊（2026-12-26 試寫，順稿真的這樣回來：60 段變 12 塊，字數一個沒少）。"""
+    out = []
+    for p in body.split("\n\n"):
+        if out and not p.startswith("##") and not out[-1].startswith("##"):
+            out[-1] += p
+        else:
+            out.append(p)
+    return "\n\n".join(out)
+
+
 def test_the_thinking_comes_before_the_writing(tmp_path):
     log, thought = [], []
     writer = lambda p: log.append(p) or "做得快卻加不了薪\n我想弄清楚籌碼到底在哪裡\n\n" + PATH_BODY                       # noqa: E731
@@ -411,12 +424,19 @@ def test_the_last_pass_only_changes_how_it_sounds():
     softer = PATH_BODY.replace("我一直覺得哪裡怪怪的", "可是我老是覺得哪裡怪怪的")
     got = ed._loosen(piece, clean, lambda p: text(softer))
     assert got["body"] == softer and got["before_loosen"] == PATH_BODY and got["ok"]
-    for raw, review in ((text(softer.replace("41%", "43%")), clean), (text(softer[:1500]), clean), (text(softer), bad), ("", clean)):
-        assert ed._loosen(piece, review, lambda p, raw=raw: raw) is piece                                           # 動到數字、變短、查出問題、沒回應：用原本的
+    glued = glue(softer)
+    assert ed._cjk(glued) == ed._cjk(softer) and ed._paras(glued) < ed._paras(softer) * 0.8
+    for raw, review in ((text(softer.replace("41%", "43%")), clean), (text(softer[:1500]), clean), (text(softer), bad), ("", clean), (text(glued), clean)):
+        assert ed._loosen(piece, review, lambda p, raw=raw: raw) is piece                                           # 動到數字、變短、查出問題、沒回應、段落黏在一起：用原本的
 
     def boom(p):
         raise RuntimeError("quota")
     assert ed._loosen(piece, clean, boom) is piece
+
+
+def test_a_wall_of_text_is_sent_back():
+    found = lambda body: [i for i in ed.check_essay("做得快卻加不了薪", "副標", body, allowed=PATH_BODY, judgment_text="原話", brief={**BRIEF, **THOUGHT}) if "段落太長" in i]      # noqa: E731
+    assert found(glue(PATH_BODY)) and not found(PATH_BODY)
 
 
 def test_a_number_that_reads_wrong_is_dropped_not_footnoted():

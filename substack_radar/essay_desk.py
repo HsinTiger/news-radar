@@ -54,6 +54,8 @@ SLOTS = {
 SLOT_OF_WEEKDAY = {0: "money", 3: "work"}
 # 寫手一找到順手的句型就每節都用（2026-12-22 樣稿「我原本以為…但看到…」開了四節），還會演情緒
 TICS = (("我原本以為", 1), ("對領薪水的人來說", 2), (r"這(?:也|就)?(?:代表|意味著|說明)", 2),
+        # 2026-12-26 試寫「像坐在對面講給他聽」：替讀者發問變成固定開頭，每節都用
+        (r"(?:很多人|大家|常見|最常見)(?:都)?(?:碰過|遇過|看過|碰到)?的情況(?:就)?是", 2), (r"你(?:可能|大概|也許|應該)(?:就|也)?會(?:問|想問|說|覺得|想)", 3), (r"皺(?:起)?眉", 1), ("你想一下", 1),
         (r"愣了一下|涼了一截|心裡一沉|(?:有點|覺得)沉重|倒抽一口|五味雜陳", 0))
 # 寫給寫手的備註漏進文章（2026-12-22：「這一段沒有直接拿來對照的統計數字，但…」）；其他種類用 style_gate 那一份
 BACKSTAGE = re.compile(r"挑選項|選項(?:原文|說明)|每日一題|這一?[段節](?:沒有|不放)|沒有直接.{0,8}(?:數據|數字|統計|資料)|(?:核對|對帳)過的數[據字]|審題|小標")
@@ -340,7 +342,7 @@ def essay_prompt(brief: dict, main: dict, support: dict | None, material: str, f
 - 不可以編造他的經歷：做過什麼、哪一年、哪家公司、跟誰講話、賺賠多少，只要上面沒寫就不能寫。不要寫「我身邊的人都」「我公司」。
 - 不可以加他沒表達過的立場；不知道他為什麼改變想法，就不要提原因。
 - 不寫「想像你」「假設你」；「不是…而是…」最多一次。
-【格式】第一行標題（15 字以內，不要冒號，像他會講的話），第二行副標（30 字以內），空一行後正文。台灣繁體中文，只輸出成品。""" + (
+【格式】第一行標題（18 字以內，不要冒號，唸起來像他會講的一句話），第二行副標（30 字以內），空一行後正文。台灣繁體中文，只輸出成品。""" + (
         "\n\n【上一版的問題，這次要改掉】\n" + "\n".join(f"- {f}" for f in feedback) if feedback else "")
 
 
@@ -378,7 +380,7 @@ def check_essay(title: str, subtitle: str, body: str, *, allowed: str, judgment_
             if not i.startswith(("字數", "數字太多", "我太少", "標題", "副標"))]
     long = lambda t: len(re.sub(r"\s", "", t))            # noqa: E731
     if not 1 <= long(title) <= headline_desk.TITLE_MAX or re.search("[：:]", title) or long(subtitle) > headline_desk.SUB_MAX:      # 最後會由標題台重取，這裡只擋離譜的
-        keep.append(f"標題要 15 字以內、不要冒號，副標 30 字以內（目前 {long(title)} 和 {long(subtitle)} 字）")
+        keep.append(f"標題要 {headline_desk.TITLE_MAX} 字以內、不要冒號，副標 30 字以內（目前 {long(title)} 和 {long(subtitle)} 字）")
     cjk = len(re.findall(r"[\u4e00-\u9fff]", plain))
     path = bool((brief or {}).get("path"))
     low, high = PATH_CJK if path else (MIN_CJK, MAX_CJK)
@@ -446,7 +448,7 @@ def revise_prompt(draft: tuple[str, str, str], issues: list[str], main: dict, su
 {chr(10).join("- " + i for i in issues)}
 
 【怎麼改】
-- 標題要 15 字以內、不要冒號；副標要 30 字以內。太長就重想一個短的，不要硬砍。
+- 標題要 18 字以內、不要冒號；副標要 30 字以內。太長就重想一個短的，不要硬砍。
 - 字數不夠：{longer}
 - 「沒有依據」的句子：整句拿掉，或改成他的想法；不可以換成另一個經歷。
 - 「照抄審題稿」「講太多次」：換一種講話的語氣重說。
@@ -504,6 +506,10 @@ def plain_talk(body: str) -> str:
 
 def _cjk(text: str) -> int:
     return len(re.findall(r"[\u4e00-\u9fff]", text))
+
+
+def _paras(text: str) -> int:
+    return len([p for p in re.split(r"\n\s*\n", text or "") if p.strip()])
 
 
 def write_essay(brief: dict, main: dict, support: dict | None, matched: dict[str, list[dict]], *, chat, audit_chat, fix_chat=None, judgments=(), tries: int = WRITE_TRIES, whole: bool = False) -> dict:
@@ -610,6 +616,9 @@ def _loosen(piece: dict, review, fix_chat) -> dict:
         return piece
     title, subtitle, body = (research_pack.western_years(fix_mainland_text(x)[0]) for x in jd._parse_draft(str(raw or "")))
     body = plain_talk(body)
+    if _paras(body) < _paras(piece["body"]) * 0.8:            # 2026-12-26 試寫：60 段被黏成 12 大塊，手機上沒辦法讀
+        print(f"[EssayDesk] 順稿把 {_paras(piece['body'])} 段黏成 {_paras(body)} 段，用原本那一版")
+        return piece
     if _cjk(body) < _cjk(piece["body"]) * 0.88 or set(research_pack._nums(body)) - set(research_pack._nums(piece["body"])):
         print("[EssayDesk] 順稿動到內容，用原本那一版")
         return piece
@@ -642,9 +651,9 @@ def better(a: dict, b: dict, *, chat) -> dict:
     return b if ask(a, b) is b and ask(b, a) is b else a
 
 
-def retitle(piece: dict, judgment_text: str, *, chat, audit_chat, keep_heads: bool = False) -> dict:
+def retitle(piece: dict, judgment_text: str, *, chat, audit_chat, keep_heads: bool = False, recent=()) -> dict:
     """標題、副標、小標交給標題台（主編 12-01 定案的寫法），寫手自己取的常不通順。標題台掛了或取得不對就用原本的。"""
-    out = headline_desk.polish(title=piece["title"], subtitle=piece["subtitle"], body=piece["body"], column=COLUMN, chat=chat)
+    out = headline_desk.polish(title=piece["title"], subtitle=piece["subtitle"], body=piece["body"], column=COLUMN, chat=chat, recent=recent)
     new = {**piece, "title": out.get("title") or piece["title"], "subtitle": out.get("subtitle") or piece["subtitle"],
            "body": piece["body"] if keep_heads else out.get("body") or piece["body"]}
     new.update({k: fix_mainland_text(new[k])[0] for k in ("title", "subtitle", "body")})
@@ -843,7 +852,7 @@ def prepare(day: date, *, live: bool | None = None, state_path: Path | None = No
         return {"status": "failed", "question": todo["question"], "issues": drafts[-1]["issues"]}
     piece = better(done[0], done[1], chat=audit_chat) if len(done) > 1 else done[0]
     if not saved:
-        piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat, keep_heads=bool(todo.get("path")))
+        piece = retitle(piece, "\n\n".join(x["text"] for x in (main, support) if x), chat=chat, audit_chat=audit_chat, keep_heads=bool(todo.get("path")), recent=recent)
         todo["draft"] = {"piece": piece, "matched": matched}
         save()
     specs = jd.chart_specs(piece, {"article": research_pack.as_material(with_series(rows, every))}, chat=chat)
