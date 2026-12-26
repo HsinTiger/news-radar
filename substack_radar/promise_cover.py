@@ -120,6 +120,18 @@ def _cap_lines(lines, n, draw, font, max_w):
     return kept[:-1] + [tail]
 
 
+def fit_lines(draw, text: str, path: Path, sizes, max_w: float, max_h: float, max_lines: int, leading: float):
+    """字級和換行一起挑，換行落在唸出來會停的地方（line_break，2026-12-26）。
+    連最小字級都放不下，才照字切、收在標點＋「…」。回 (字型, 行, 行高)。"""
+    from substack_radar.line_break import best_fit
+
+    ruler = _font(path, 100)
+    fit = best_fit(text, em=lambda s: draw.textlength(s, font=ruler) / 100, sizes=sizes, max_w=max_w, max_h=max_h, max_lines=max_lines, leading=leading)
+    pt = fit[0] if fit else min(sizes)
+    font = _font(path, pt)
+    return font, fit[1] if fit else _cap_lines(_wrap(draw, text, font, max_w), max_lines, draw, font, max_w), int(pt * leading)
+
+
 def render_promise_cover(
     *,
     title: str,
@@ -144,17 +156,7 @@ def render_promise_cover(
 
     # Hero title: auto-fit the largest size that fits ≤3 lines within the top half.
     # 連最小字級都塞不下 3 行時 → 用最小字級＋邊界收尾「…」（不硬切字、不爆框溢到副標）。
-    title_font = lines = line_h = None
-    for pt in range(148, 68, -6):
-        f = _font(FONT_TITLE_PATH, pt)
-        ls = _wrap(d, title, f, max_w)
-        lh = int(pt * 1.18)
-        if len(ls) <= 3 and len(ls) * lh <= int(H * 0.50):
-            title_font, lines, line_h = f, ls, lh
-            break
-    if lines is None:
-        title_font, line_h = _font(FONT_TITLE_PATH, 70), int(70 * 1.18)
-        lines = _cap_lines(_wrap(d, title, title_font, max_w), 3, d, title_font, max_w)
+    title_font, lines, line_h = fit_lines(d, title or "", FONT_TITLE_PATH, range(148, 68, -6), max_w, int(H * 0.50), 3, 1.18)
     y = 180
     for ln in lines:
         d.text((PAD, y), ln, font=title_font, fill=ink)
@@ -163,13 +165,9 @@ def render_promise_cover(
     # Subtitle: anchored to a fixed bottom band (≤2 lines) so spacing is consistent.
     if subtitle:
         # 先縮字級盡量塞進 2 行；真的還超過才收在標點邊界＋「…」（不中途硬切）。
-        sf = _font(FONT_SUBTITLE_PATH, 38)
-        for spt in range(38, 29, -2):
-            sf = _font(FONT_SUBTITLE_PATH, spt)
-            if len(_wrap(d, subtitle, sf, max_w)) <= 2:
-                break
+        sf, small, _ = fit_lines(d, subtitle, FONT_SUBTITLE_PATH, range(38, 29, -2), max_w, 120, 2, 1.2)
         sy = H - 215
-        for ln in _cap_lines(_wrap(d, subtitle, sf, max_w), 2, d, sf, max_w):
+        for ln in small:
             d.text((PAD, sy), ln, font=sf, fill=sub)
             sy += 52
 

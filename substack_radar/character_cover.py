@@ -6,8 +6,8 @@ News Radar · Character Cover compositor (Cover System D6 · route 3, 2026-06-21
 任意標題都能套。沒有可用素材時回 None → 上層改用 promise_cover 純文字保底封面。
 
 素材庫慣例（可擴充 —— 丟一張 PNG 進去就自動被認得，零改 code）：
-    config/cover_ip/assets/{species}_{expression}.png        完整解析度（優先）
-    config/cover_ip/assets/{species}_{expression}_sm.png     縮圖（後備）
+    config/cover_ip/assets_storybook/{species}_{expression}.png        完整解析度（優先）
+    config/cover_ip/assets_storybook/{species}_{expression}_sm.png     縮圖（後備）
 背景可是 cream #F2EEE5（這裡會 key 成透明）或本來就透明。
 要新表情/姿勢：用 route-1 的 D5 prompt 丟 ChatGPT / nanobanana 生圖，存進 assets/ 即可。
 """
@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from substack_radar.promise_cover import (
-    W, H, KICKER, _font, _wrap, _hx, palette_for,
-    FONT_TITLE_PATH, FONT_SUBTITLE_PATH, _cap_lines,
+    W, H, KICKER, _font, _hx, fit_lines, palette_for,
+    FONT_TITLE_PATH, FONT_SUBTITLE_PATH,
 )
 from src.image_brain import (
     pick_character, pick_expression, remember_pick, _anchor_gaze, _DEFAULT_EXPRESSION,
 )
 
-ASSETS_DIR = Path(__file__).resolve().parent / "config" / "cover_ip" / "assets"
+ASSETS_DIR = Path(__file__).resolve().parent / "config" / "cover_ip" / "assets_storybook"      # 2026-12-26 換成繪本版；要換回黏土版改回 "assets"
 _CREAM = (242, 238, 229)
 _MARGIN = 72
 # Source cutouts are drawn facing viewer-left; we flip so the character always faces
@@ -141,34 +141,22 @@ def render_character_cover(
 
     # --- hero title: pure ink, auto-fit the largest size that fits ≤3 lines ---
     # 連最小字級都塞不下 3 行 → 用最小字級＋邊界收尾「…」（不硬切字、不爆框溢到副標）。
-    title_font = lines = line_h = None
-    for pt in range(132, 56, -6):
-        f = _font(FONT_TITLE_PATH, pt)
-        ls = _wrap(d, title, f, tw)
-        lh = int(pt * 1.16)
-        if len(ls) <= 3 and len(ls) * lh <= int(H * 0.50):
-            title_font, lines, line_h = f, ls, lh
-            break
-    if lines is None:
-        title_font, line_h = _font(FONT_TITLE_PATH, 60), int(60 * 1.16)
-        lines = _cap_lines(_wrap(d, title, title_font, tw), 3, d, title_font, tw)
-    y = 168
+    title_font, lines, line_h = fit_lines(d, title or "", FONT_TITLE_PATH, range(132, 56, -6), tw, int(H * 0.50), 3, 1.16)
+    small, sf = [], None
+    if subtitle:
+        # 先縮字級盡量塞進 2 行；真的還超過才收在標點邊界＋「…」（不中途硬切）。
+        sf, small, _ = fit_lines(d, subtitle, FONT_SUBTITLE_PATH, range(34, 25, -2), tw, 120, 2, 1.2)
+    block = len(lines) * line_h + (24 + 46 * len(small) if small else 0)
+    y = max(168, 140 + (H - 200 - block) // 2)               # 標題短的時候放到中間，不要擠在上面、下面空一大塊
     for ln in lines:
         d.text((title_x0, y), ln, font=title_font, fill=ink)
         y += line_h
 
     # --- subtitle (muted), right under the title block ---
-    if subtitle:
-        # 先縮字級盡量塞進 2 行；真的還超過才收在標點邊界＋「…」（不中途硬切）。
-        sf = _font(FONT_SUBTITLE_PATH, 34)
-        for spt in range(34, 25, -2):
-            sf = _font(FONT_SUBTITLE_PATH, spt)
-            if len(_wrap(d, subtitle, sf, tw)) <= 2:
-                break
-        sy = y + 18
-        for ln in _cap_lines(_wrap(d, subtitle, sf, tw), 2, d, sf, tw):
-            d.text((title_x0, sy), ln, font=sf, fill=sub)
-            sy += 46
+    y += 24
+    for ln in small:
+        d.text((title_x0, y), ln, font=sf, fill=sub)
+        y += 46
 
     output_dir.mkdir(parents=True, exist_ok=True)
     out = output_dir / "cover.png"
