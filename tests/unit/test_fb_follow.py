@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from substack_radar import fb_follow
-from substack_radar.fb_cards import LayoutError, hook_card, point_card, render_pair, split_lines
+from substack_radar.fb_cards import LayoutError, key_amount, point_card, render_pair
 from substack_radar.fb_follow import (
     Piece, SourceInfo, deterministic_issues, finalize, split_column,
 )
@@ -15,9 +15,12 @@ from substack_radar.fb_follow import (
 ARTICLE = "毛利率 58% 連 4 季站上高檔，營收 1,200 億。Joe Hudson 說控制會召喚無助感。"
 
 
-# ---------------- 圖卡：不跑版 ----------------
+# ---------------- 圖卡：標題＋一句完整的話 ----------------
 
-def _render(tmp_path, hook="越拚命，／為何越失控？", point="控制手段，／最後會召喚無助感", figure=""):
+SAID = "天天用 AI 的人裡面，覺得自己薪水有變多的只有 38%"
+
+
+def _render(tmp_path, hook="越拚命，為何越失控？", point="控制手段用得越多，最後越容易召喚無助感", figure=""):
     return render_pair(hook=hook, point=point, figure=figure, column="吹牛免稅", mode="podcast",
                        topic_category="other", title="越拚命，為何越失控", out_dir=tmp_path)
 
@@ -29,36 +32,48 @@ def test_two_cards_rendered_at_2_to_1(tmp_path):
     assert all(Image.open(p).size == (1600, 800) for p in paths)
 
 
-def test_hook_too_long_is_rejected_not_truncated(tmp_path):
+def test_too_long_is_rejected_not_truncated(tmp_path):
     with pytest.raises(LayoutError):
-        _render(tmp_path, hook="這是一句很長很長很長很長很長的鉤子")
-
-
-def test_writer_controls_line_breaks():
-    # 自動斷行曾斷出「越拚命，為／何越失控」
-    assert split_lines("越拚命，／為何越失控？", 2, "鉤子") == ["越拚命，", "為何越失控？"]
-
-
-def test_line_starting_with_punctuation_is_rejected():
+        _render(tmp_path, hook="這是一個很長的標題" * 5)
     with pytest.raises(LayoutError):
-        split_lines("好消息／，但是", 2, "鉤子")
-
-
-def test_too_many_lines_rejected():
+        _render(tmp_path, point="這句話講太多件事了所以很長" * 5)
     with pytest.raises(LayoutError):
-        split_lines("一／二／三", 2, "鉤子")
+        _render(tmp_path, point="太短了")
 
 
-def test_line_too_wide_for_column_is_rejected(tmp_path):
-    with pytest.raises(LayoutError):
-        _render(tmp_path, hook="一行十二個字的鉤子不分行啊")
+def test_the_number_stays_in_the_sentence_and_turns_red():
+    """2026-12-24 那張卡把「1%」抽出來放大，剩下「法說會都在喊 AI／量化出獲利影響的只有」，唸不通。"""
+    def red(img):
+        return sum(1 for r, g, b in img.crop((0, 60, 1600, 620)).getdata() if r > 170 and g < 110 and b < 90)
+    assert red(point_card(SAID)) > 500 and red(point_card("控制手段用得越多，最後越容易召喚無助感")) == 0
+
+
+@pytest.mark.parametrize("sentence, figure, want", [
+    (SAID, "", "38%"),                                                    # 沒指定就標最後一個
+    ("美國大公司有 70% 在講 AI，說得出賺多少的只有 1%", "70%", "70%"),      # 寫手指定的優先
+    ("美國大公司有 70% 在講 AI，說得出賺多少的只有 1%", "89%", "1%"),       # 句子裡沒有的不算
+    ("大家都在算 2027 年會不會出事", "", ""),                              # 年份不是重點
+    ("大家都在算 2027 年會不會出事", "2027", ""),                          # 寫手指定年份也不標（2026-12-26 試跑）
+    ("房貸多繳 7,725 元，一個月不到一餐聚餐的錢", "", "7,725 元"),
+])
+def test_which_number_is_highlighted(sentence, figure, want):
+    assert key_amount(sentence, figure) == want
+
+
+def test_old_line_marks_are_not_printed(tmp_path, monkeypatch):
+    from substack_radar import fb_cards
+    seen = []
+    real = fb_cards._fit
+    monkeypatch.setattr(fb_cards, "_fit", lambda d, text, **k: seen.append(text) or real(d, text, **k))
+    _render(tmp_path, hook="越拚命，／為何越失控？", point="起跑線早就不一樣，／紀律換到的不是同一個終點")
+    assert seen and not any("／" in s for s in seen)
 
 
 def test_source_line_dropped_rather_than_overflowing(tmp_path):
     # 出處行放不下就不畫，不能因為它跑版
     long_show = "原始節目｜" + "Very Long Podcast Name That Cannot Fit" * 2
     _render(tmp_path)  # baseline
-    render_pair(hook="越拚命，／為何越失控？", point="重點", figure="", column="吹牛免稅",
+    render_pair(hook="越拚命，為何越失控？", point="控制手段用得越多，最後越容易召喚無助感", figure="", column="吹牛免稅",
                 mode="podcast", topic_category="other", title="x", out_dir=tmp_path,
                 source_options=(long_show,))
 
@@ -334,14 +349,6 @@ def test_one_family_out_of_credits_does_not_skip_the_other(monkeypatch):
     monkeypatch.setattr(q, "_run_agy_once", agy)
     monkeypatch.setattr(q, "run_claude_cli", lambda p, t: (_ for _ in ()).throw(AssertionError("不該付費")))
     assert q._run_agy("p", "Gemini 3.1 Pro (High)", 10).startswith("OK from Claude")
-
-
-def test_point_card_allows_three_lines_even_with_a_figure(tmp_path):
-    """提示詞說 1–3 行、程式只准 2 行 → 寫手連三輪被自己的規則擋掉（2026-09-20 波音）。"""
-    paths = render_pair(hook="波音的／真實利潤", point="翻正的營業利益／來自售後服務／飛機本身還在虧",
-                        figure="82 億美元", column="賺錢有道", mode="company",
-                        topic_category="us_stocks", title="波音", out_dir=tmp_path)
-    assert len(paths) == 2
 
 
 def test_publish_works_from_inside_a_running_event_loop(monkeypatch):

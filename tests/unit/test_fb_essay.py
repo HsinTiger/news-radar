@@ -11,7 +11,7 @@ MON, TUE = date(2026, 12, 28), date(2026, 12, 29)
 REL = "2026-12-26/essay_半碼"
 POST = ("這幾天群組都在傳升息半碼的圖。\n\n我第一個念頭也是，是不是該先把閒錢拿去還房貸。\n\n查完數字才發現，千萬房貸一年多繳 7725 元，換算下來一個月不到一餐聚餐的錢。\n\n"
         "真正讓我停下來的是另一件事：停掉定期定額的人，後來有多少真的買回來？這題我在文章裡算給自己看，答案沒有很好看。\n\n你如果也在猶豫，先別急著動那筆扣款。")
-PIECE = fb.Piece(hook="升息半碼／該先還房貸？", point="多繳的錢不多，／停扣的代價比較大", figure="", post=POST)
+PIECE = fb.Piece(hook="升息半碼該先還房貸嗎？", point="多繳的錢其實不多，停扣之後的代價才比較大", figure="", post=POST)
 OK = lambda prompt, writer: ('{"pass": true, "issues": []}', "x")        # noqa: E731
 
 
@@ -104,7 +104,8 @@ def test_the_desk_only_queues_its_own_articles(tmp_path):
 # ---------- 排版永遠不能讓貼文不發（信哥 2026-12-23：FB 似乎一直過不了檢查） ----------
 
 ARTICLE = "拉姆齊 28 歲破產，隔年收入只剩 6,000 美元。調查說 89% 不是靠遺產致富。千萬房貸一年多繳 7725 元。"
-LONG = dict(hook="慢速複利到底還救不救得了你／嗎？", point="89% 的百萬富翁／不是靠遺產", figure="89%", post=POST)
+CHOPPY = dict(hook="慢速複利／還救得了你？", point="起跑線從頭不同／終點最後不同", figure="89%", post=POST)       # 兩張便條紙黏在一起
+SAID = "百萬富翁裡有 89% 不是靠遺產，可是大家的起跑線早就不一樣"
 
 
 @pytest.fixture
@@ -118,26 +119,38 @@ def _cand(folder):
     return fb.Candidate(folder=folder, meta={"mode": "morning", "source": {}}, created_at=datetime.now(), column="Hsin選觀點", headline="慢速複利還救得了你嗎？", key="k", draft_id="1")
 
 
-def test_repeated_figure_is_dropped_without_asking_anyone(folder):
-    piece = fb.Piece(hook="慢慢來／還來得及嗎？", point="89% 的百萬富翁／不是靠遺產", figure="89%", post=POST)
+def test_the_sentence_is_tidied_before_it_is_drawn(folder):
+    piece = fb.Piece(hook="", point="百萬富翁裡有89%不是靠遺產，可是大家的起跑線早就不一樣。", figure="89%", post=POST)
+    fb.settle_cards(piece, ARTICLE, _cand(folder), folder, ask=lambda p: pytest.fail("不必問"))
+    assert piece.point == "百萬富翁裡有 89% 不是靠遺產，可是大家的起跑線早就不一樣" and piece.figure == "89%"
+
+
+def test_the_card_shows_the_final_title_not_a_slogan(folder):
+    """2026-12-26 信哥：文章標題有人味，圖卡上另外寫的「AI 改字零成本／誰敢簽字？」就很 AI。"""
+    piece = fb.Piece(hook="寫手自己寫的／標語", point=SAID, figure="", post=POST)
     assert fb.settle_cards(piece, ARTICLE, _cand(folder), folder, ask=lambda p: pytest.fail("不必問")) == ["fb_card1.png", "fb_card2.png"]
-    assert piece.figure == "" and (folder / "fb_card2.png").exists()
+    assert piece.hook == "慢速複利還救得了你嗎？" and piece.figure == "89%" and (folder / "fb_card2.png").exists()
 
 
-def test_the_real_failure_gets_shorter_words_that_fit(folder):
+def test_two_slips_of_paper_are_sent_back_for_a_real_sentence(folder):
     asked = []
-    options = [{"hook": "這一行還是太長了放不進去／嗎？", "point": "x", "figure": ""}, {"hook": "慢速複利／還救得了你？", "point": "起跑線不同／紀律換到的／不是同一個終點", "figure": "89%"}]
-    piece = fb.Piece(**LONG)
+    options = ["存錢很難／翻身更難", "百萬富翁裡有 77% 不是靠遺產，可是大家的起跑線早就不一樣", SAID, "備用的一句，也是可以用的完整句子"]
+    piece = fb.Piece(**CHOPPY)
     got = fb.settle_cards(piece, ARTICLE, _cand(folder), folder, ask=lambda p: asked.append(p) or json.dumps(options, ensure_ascii=False))
-    assert got == ["fb_card1.png", "fb_card2.png"] and piece.hook == "慢速複利／還救得了你？" and piece.figure == "89%"
-    assert len(asked) == 1 and "鉤子有一行" in asked[0] and piece.post == POST
+    assert got == ["fb_card1.png", "fb_card2.png"] and piece.point == SAID and piece.figure == "89%"           # 斷的、數字編的都跳過
+    assert len(asked) == 1 and "便條紙" in asked[0] and "慢速複利還救得了你嗎？" in asked[0] and piece.post == POST
+
+
+def test_a_card_does_not_open_like_a_press_release(folder):
+    found = lambda said: fb.card_issues(fb.Piece(hook="標題", point=said, figure="", post=POST), ARTICLE + " 2026 年第二季的調查。", _cand(folder), folder)      # noqa: E731
+    assert any("新聞稿" in i for i in found("2026 年第二季的調查說，百萬富翁裡有 89% 不是靠遺產")) and not found(SAID)
 
 
 def test_cover_image_is_the_last_resort_and_the_post_still_goes_out(folder):
     def broken(p):
         raise OSError("模型都掛了")
-    for ask in (broken, lambda p: "壞掉", lambda p: json.dumps([{"hook": "數字不在文章裡 77%", "point": "a／b", "figure": ""}], ensure_ascii=False)):
-        assert fb.settle_cards(fb.Piece(**LONG), ARTICLE, _cand(folder), folder, ask=ask) == ["cover.png"]
+    for ask in (broken, lambda p: "壞掉", lambda p: json.dumps(["數字不在文章裡，有 77% 的人都這樣說過", {"point": "格式不對"}], ensure_ascii=False)):
+        assert fb.settle_cards(fb.Piece(**CHOPPY), ARTICLE, _cand(folder), folder, ask=ask) == ["cover.png"]
 
 
 def test_sentences_with_unknown_numbers_are_cut_as_a_last_resort():
@@ -168,10 +181,10 @@ def _submission(tmp_path, monkeypatch):
 def test_a_submission_survives_a_bad_first_version_and_long_card_words(tmp_path, monkeypatch):
     from types import SimpleNamespace
     d, mail = _submission(tmp_path, monkeypatch)
-    versions = [fb.Piece(**{**LONG, "post": POST.replace("7725", "32820")}), fb.Piece(**LONG)]
+    versions = [fb.Piece(**{**CHOPPY, "post": POST.replace("7725", "32820")}), fb.Piece(**CHOPPY)]
     monkeypatch.setattr(fb, "_write", lambda p: (versions.pop(0), "m"))
     monkeypatch.setattr(fb, "_ask", lambda p: "壞掉")
-    first = SimpleNamespace(fb_hook=LONG["hook"], fb_point=LONG["point"], fb_figure="89%", fb_post=POST.replace("7725", "135720"))
+    first = SimpleNamespace(fb_hook=CHOPPY["hook"], fb_point=CHOPPY["point"], fb_figure="89%", fb_post=POST.replace("7725", "135720"))
     assert fb.post_with_draft(d, first, force=True, submission_ids=["s1"]) == "queued" and mail == [] and versions == []      # 改了兩次才過；圖卡用封面
     assert json.loads((d / "fb_piece.json").read_text(encoding="utf-8"))["cards"] == ["cover.png"]
     sent = []
@@ -184,7 +197,7 @@ def test_a_submission_survives_a_bad_first_version_and_long_card_words(tmp_path,
 def test_temporary_facebook_errors_wait_for_the_next_slot_once(tmp_path, monkeypatch):
     from types import SimpleNamespace
     d, mail = _submission(tmp_path, monkeypatch)
-    ok = SimpleNamespace(fb_hook="慢慢來／還來得及嗎？", fb_point="起跑線不同／終點也不同", fb_figure="", fb_post=POST)
+    ok = SimpleNamespace(fb_hook="慢慢來還來得及嗎？", fb_point="大家的起跑線不一樣，最後到的地方也不會一樣", fb_figure="", fb_post=POST)
     assert fb.post_with_draft(d, ok, force=True, submission_ids=["s1"]) == "queued"
     monkeypatch.setattr(fb, "remote_status", lambda c, api=None: ("draft", None))
     monkeypatch.setattr(fb, "_report_requested", lambda *a, **k: None)

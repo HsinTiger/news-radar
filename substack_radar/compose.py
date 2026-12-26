@@ -1471,13 +1471,21 @@ def render_substack_cover(
     Cover System (2026-06-21) cascade when ``source_image_path`` is None:
       route 3 → ``character_cover`` composites the locked IP character (瑞瑞/達達)
                 onto a cream canvas + overlays the title — used when a character
-                asset exists in config/cover_ip/assets/.
+                asset exists in config/cover_ip/assets_storybook/.
       route 2 → ``promise_cover`` typographic poster (cream + ink + one accent) —
                 the fallback when no character asset is available yet.
     Pass ``source_image_path`` only for the legacy blurred-photo cover.
     """
     column, hero_title = split_column_prefix(title)
     if source_image_path is None:
+        # Route 4（2026-12-26）：每篇一個跟文章有關的場面，角色和畫風固定。畫不成就往下用原本的角色封面。
+        from substack_radar import cover_scene
+
+        article = Path(output_dir) / "Article_Substack.md"
+        if cover_scene.on() and article.exists():
+            drawn = cover_scene.make(hero_title, cover_scene.plain_body(article.read_text(encoding="utf-8")), Path(output_dir))
+            if drawn is not None:
+                return drawn
         # Route 3: character cover (returns None if no asset → fall through).
         try:
             from substack_radar.character_cover import render_character_cover

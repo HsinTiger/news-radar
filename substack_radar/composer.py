@@ -104,9 +104,9 @@ class SubstackDraft(BaseModel):
     # 【FB 粉專版】區塊（substack_radar/fb_follow.compose_brief）。
     # 跟 SEO 欄一樣：schema 必填才會確實產出，漏填由 validator 補空字串——FB 是
     # 附帶產物，絕不能讓它否決一篇已經寫完的 Substack 文章。
-    fb_hook: str = Field(..., description="FB 圖卡一的大字鉤子，照【FB 粉專版】規則。")
-    fb_point: str = Field(..., description="FB 圖卡二的一句重點，照【FB 粉專版】規則。")
-    fb_figure: str = Field(..., description="FB 圖卡二的關鍵數字，沒有就空字串。")
+    fb_hook: str = Field(..., description="FB 圖卡一：照抄文章標題。")
+    fb_point: str = Field(..., description="FB 圖卡二：一句完整的話，照【FB 粉專版】規則。")
+    fb_figure: str = Field(..., description="fb_point 裡要標紅的那個數字，照抄；沒有就空字串。")
     fb_post: str = Field(..., description="FB 貼文本文（純文字），照【FB 粉專版】規則。")
     body_markdown: str = Field(
         ...,

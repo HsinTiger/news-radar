@@ -1,20 +1,17 @@
-"""FB 貼文的兩張圖卡（2026-09-19 信哥定的三個條件）。
+"""FB 貼文的兩張圖卡。
 
-  1. 每篇兩張圖：第一張是鉤子，第二張是一個重點。
-  2. 降低認知負載：每張只放一件事，大字、一眼看完。副標、頁碼、長句都不上圖。
-  3. 不要跑版：字放不進框就「退回給寫手縮短」，絕不用「…」截斷、不縮到看不見、
-     不壓到框外。畫完再量一次每一行的實際外框，超出安全區或壓到角色就當失敗。
-
-斷行由寫手決定（用「／」分行），程式不自動斷行：自動斷行不懂語意，第一版就斷出
-「越拚命，為／何越失控」「控制手／段」。程式只負責確認每一行都放得進一行。
-
-為什麼是 2:1 橫圖（1600×800）：FB 兩圖貼文如果是橫圖，會上下疊、每張滿版寬，
-手機上鉤子的字最大；直圖或方圖則是左右並排、每張只剩半寬，而且會被裁成細長條，
-兩側的字直接被切掉。
+2026-12-26 信哥看了原本的卡（「AI 改字零成本／誰敢簽字？」）：前半跟後半像是分開的，沒有潤滑、沒有人在講話的感覺；
+同一篇的文章標題他反而覺得有人味。原因是規則逼寫手把鉤子縮成兩行、每行 8 個字，再把數字單獨抽出來放大。所以改成：
+  1. 第一張直接放文章標題，不另外寫標語。
+  2. 第二張放一句完整的話，數字留在句子裡，只標成紅色。
+  3. 換行由 line_break 挑唸得順的地方；寫手不用再管「／」。
+不變的（2026-09-19）：每張只放一件事、大字；放不下就退回，不用「…」截斷、不壓到框外。
+為什麼是 2:1 橫圖（1600×800）：FB 兩圖貼文如果是橫圖會上下疊、每張滿版寬，手機上字最大；直圖或方圖會左右並排、每張只剩半寬。
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,13 +24,9 @@ M = 100              # 版面左右留白
 PAGE_NAME = "主力爸爸我錯了"
 CTA = "更多文章  hsin73.substack.com"      # 畫圖卡時文章可能還是草稿，不能寫「完整版」（2026-12-26）
 
-HOOK_MAX_CHARS = 16
-POINT_MAX_CHARS = 30
-FIGURE_MAX_CHARS = 10
-HOOK_MAX_LINES = 2
-POINT_MAX_LINES = 3
-LINE_SEP = "／"
-_NO_LINE_START = "，。！？!?：:；;、）)」』】》%％"
+POINT_MIN_CHARS, POINT_MAX_CHARS = 12, 48
+LINE_SEP = "／"                          # 舊的寫法會帶這個換行記號，畫之前拿掉
+_AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?(?:\s?[–\-~]\s?\d[\d,]*(?:\.\d+)?)?\s?(?:%|％|(?:億|兆|萬)?(?:美元|元|人|戶|張)|億|兆|萬|倍|成|歲|個月|小時|分鐘|天|年|家|篇|次|顆|座)?")
 
 
 class LayoutError(ValueError):
@@ -51,32 +44,35 @@ def visible_len(text: str) -> int:
     return len("".join((text or "").split()))
 
 
-def split_lines(text: str, max_lines: int, label: str) -> list[str]:
-    """把寫手用「／」分好的行拆開並檢查。行數、避頭標點不對就退稿。"""
-    lines = [ln.strip() for ln in (text or "").split(LINE_SEP) if ln.strip()]
-    if not lines:
-        raise LayoutError(f"{label}是空的。")
-    if len(lines) > max_lines:
-        raise LayoutError(f"{label}分成 {len(lines)} 行，最多 {max_lines} 行（用「／」分行）。")
-    for ln in lines[1:]:
-        if ln[0] in _NO_LINE_START:
-            raise LayoutError(f"{label}的「{ln}」以標點開頭，換行位置要移到標點後面。")
-    return lines
+def plain(text: str) -> str:
+    """拿掉換行記號和多餘的空白。"""
+    return re.sub(r"\s+", " ", (text or "").replace(LINE_SEP, "")).strip()
 
 
-def _fit(draw, lines, *, max_w, max_h, pt_hi, pt_lo, step=4, path=FONT_TITLE_PATH):
-    """由大到小找第一個「每一行都放得進一行、總高度也放得下」的字級。找不到回 None。"""
-    for pt in range(pt_hi, pt_lo - 1, -step):
-        font = _load_font(path, pt)
-        line_h = int(pt * 1.25)
-        if len(lines) * line_h <= max_h and all(draw.textlength(ln, font=font) <= max_w for ln in lines):
-            return _Fit(font, list(lines), line_h)
-    return None
+def key_amount(sentence: str, figure: str = "") -> str:
+    """句子裡要標紅的那個數字：寫手指定的優先，不然用最後一個（重點通常在句尾）。單獨的年份不標。"""
+    year = lambda x: re.fullmatch(r"(?:19|20)\d\d ?年?", x)      # noqa: E731
+    figure = plain(figure)
+    if figure and figure in sentence and not year(figure):
+        return figure
+    found = [x for x in (m.group(0).strip() for m in _AMOUNT.finditer(sentence)) if not year(x)]
+    return found[-1] if found else ""
 
 
-def _draw_lines(draw, fit: _Fit, x, y, fill, boxes):
+def _fit(draw, text, *, max_w, max_h, sizes, max_lines, path=FONT_TITLE_PATH):
+    """字級和換行一起挑（line_break）。放不下回 None。"""
+    from substack_radar.line_break import best_fit
+
+    ruler = _load_font(path, 100)
+    got = best_fit(text, em=lambda s: draw.textlength(s, font=ruler) / 100, sizes=sizes, max_w=max_w, max_h=max_h, max_lines=max_lines, leading=1.25)
+    return _Fit(_load_font(path, got[0]), got[1], int(got[0] * 1.25)) if got else None
+
+
+def _draw_lines(draw, fit: _Fit, x, y, fill, boxes, red: str = ""):
     for ln in fit.lines:
         draw.text((x, y), ln, font=fit.font, fill=fill)
+        if red and red in ln:                            # 數字留在句子裡，只換顏色
+            draw.text((x + draw.textlength(ln[:ln.rindex(red)], font=fit.font), y), red, font=fit.font, fill=_SIENNA)
         boxes.append(draw.textbbox((x, y), ln, font=fit.font))
         y += fit.line_h
     return y
@@ -111,16 +107,14 @@ def _chip(draw, x, y, label, boxes):
 
 
 def hook_card(hook: str, *, column: str, character_asset: Path, anchor: str, source_options=()):
-    """第一張：專欄標籤＋大字鉤子＋（原始節目一行）＋角色。
+    """第一張：專欄標籤＋文章標題＋（原始節目一行）＋角色。
 
     source_options 由長到短，例如（「原始節目｜My First Million・1 小時 26 分」,
     「原始節目｜My First Million」）。挑第一個放得進一行的；都放不下就不畫——
     出處在貼文內文一定有，圖卡上這行是加分項，不能為了它跑版。"""
     from PIL import Image, ImageDraw
 
-    if visible_len(hook.replace(LINE_SEP, "")) > HOOK_MAX_CHARS:
-        raise LayoutError(f"鉤子 {visible_len(hook.replace(LINE_SEP, ''))} 字，超過 {HOOK_MAX_CHARS} 字上限。")
-    lines = split_lines(hook, HOOK_MAX_LINES, "鉤子")
+    hook = plain(hook)
     img = Image.new("RGB", (W, H), _CREAM)
     d = ImageDraw.Draw(img)
     _base(d)
@@ -143,9 +137,9 @@ def hook_card(hook: str, *, column: str, character_asset: Path, anchor: str, sou
     source_line = next((opt for opt in source_options
                         if opt and d.textlength(opt, font=src_font) <= tx1 - tx0), "")
     src_h = 70 if source_line else 0
-    fit = _fit(d, lines, max_w=tx1 - tx0, max_h=H - top - 150 - src_h, pt_hi=156, pt_lo=96)
+    fit = _fit(d, hook, max_w=tx1 - tx0, max_h=H - top - 150 - src_h, sizes=range(140, 71, -4), max_lines=4)
     if fit is None:
-        raise LayoutError("鉤子有一行在最小字級 96 也放不進一行（每行約 8 字以內），請縮短。")
+        raise LayoutError(f"標題 {visible_len(hook)} 字，在圖卡上排不下。" if hook else "沒有標題。")
     block_h = len(fit.lines) * fit.line_h + src_h
     y = top + max(0, (H - top - 150 - block_h) // 2)
     y = _draw_lines(d, fit, tx0, y, _INK, boxes)
@@ -157,39 +151,38 @@ def hook_card(hook: str, *, column: str, character_asset: Path, anchor: str, sou
     return img
 
 
-def point_card(point: str, *, figure: str = ""):
-    """第二張：（可選）一個大數字＋一句重點＋去哪看全文。"""
+def scene_card(cover: Path):
+    """第一張：封面是整張畫的時候，直接放畫（裁成 2:1），字留給第二張。"""
+    from PIL import Image
+
+    img = Image.open(cover).convert("RGB")
+    img = img.resize((W, round(img.height * W / img.width)), Image.LANCZOS)
+    top = max(0, round((img.height - H) * 0.4))              # 上面少裁一點，免得切到天線和耳朵
+    return img.crop((0, top, W, top + H))
+
+
+def point_card(point: str, *, figure: str = "", title: str = ""):
+    """第二張：一句完整的話，裡面那個數字標成紅色。title 有給就放在最上面，像朋友先問、這句接著答。"""
     from PIL import Image, ImageDraw
 
-    if visible_len(point.replace(LINE_SEP, "")) > POINT_MAX_CHARS:
-        raise LayoutError(f"重點句 {visible_len(point.replace(LINE_SEP, ''))} 字，超過 {POINT_MAX_CHARS} 字上限。")
-    # 有大數字時原本只准 2 行，但 prompt 寫的是「1 到 3 行」——2026-09-20 波音那篇
-    # 連三輪都卡在這個自相矛盾的規則上。版面放得下 3 行（字級會自動縮），所以統一成 3。
-    lines = split_lines(point, POINT_MAX_LINES, "重點句")
-    if figure and visible_len(figure) > FIGURE_MAX_CHARS:
-        raise LayoutError(f"數字欄 {visible_len(figure)} 字，超過 {FIGURE_MAX_CHARS} 字上限。")
+    point = plain(point)
+    if not POINT_MIN_CHARS <= visible_len(point) <= POINT_MAX_CHARS:
+        raise LayoutError(f"第二張那句話 {visible_len(point)} 字，要 {POINT_MIN_CHARS} 到 {POINT_MAX_CHARS} 字。")
     img = Image.new("RGB", (W, H), _CREAM)
     d = ImageDraw.Draw(img)
     _base(d)
     boxes: list = []
-    max_w = W - 2 * M
-    area_top, area_bottom = 110, H - 150
-
-    fig_fit = None
-    if figure:
-        fig_fit = _fit(d, [figure.strip()], max_w=max_w, max_h=230, pt_hi=210, pt_lo=120, step=6)
-        if fig_fit is None:
-            raise LayoutError("數字欄在最小字級也排不進一行，請縮短。")
-    room = area_bottom - area_top - (fig_fit.line_h + 30 if fig_fit else 0)
-    pt_fit = _fit(d, lines, max_w=max_w, max_h=room, pt_hi=104 if figure else 116, pt_lo=64)
-    if pt_fit is None:
-        raise LayoutError("重點句有一行在最小字級 64 也放不進一行（每行約 20 字以內），請縮短。")
-
-    block_h = len(pt_fit.lines) * pt_fit.line_h + (fig_fit.line_h + 30 if fig_fit else 0)
-    y = area_top + max(0, (area_bottom - area_top - block_h) // 2)
-    if fig_fit:
-        y = _draw_lines(d, fig_fit, M, y, _SIENNA, boxes) + 30
-    _draw_lines(d, pt_fit, M, y, _INK, boxes)
+    area_top, area_bottom = 100, H - 150
+    if title:
+        small = _fit(d, plain(title), max_w=W - 2 * M, max_h=60, sizes=range(46, 31, -2), max_lines=1, path=FONT_BRAND_PATH)
+        if small:
+            _draw_lines(d, small, M, 96, _STONE, boxes)
+            area_top = 190
+    fit = _fit(d, point, max_w=W - 2 * M, max_h=area_bottom - area_top, sizes=range(112, 63, -4), max_lines=4)
+    if fit is None:
+        raise LayoutError("第二張那句話在圖卡上排不下，請縮短。")
+    y = area_top + max(0, (area_bottom - area_top - len(fit.lines) * fit.line_h) // 2)
+    _draw_lines(d, fit, M, y, _INK, boxes, red=key_amount(point, figure))
     _brand(d, boxes, f"{PAGE_NAME}    {CTA}")
     _check_safe(boxes, "重點卡")
     return img
@@ -207,10 +200,10 @@ def render_pair(*, hook: str, point: str, figure: str, column: str, mode: str,
         raise LayoutError(f"找不到角色素材（{char}）。")
     anchor, _ = _anchor_gaze(title)
     out_dir.mkdir(parents=True, exist_ok=True)
+    drawn = (out_dir / "cover_scene.txt").exists() and (out_dir / "cover.png").exists()
+    first = scene_card(out_dir / "cover.png") if drawn else hook_card(hook, column=column, character_asset=asset, anchor=anchor, source_options=source_options)
     paths = []
-    for name, img in (("fb_card1.png", hook_card(hook, column=column, character_asset=asset, anchor=anchor,
-                                               source_options=source_options)),
-                      ("fb_card2.png", point_card(point, figure=figure))):
+    for name, img in (("fb_card1.png", first), ("fb_card2.png", point_card(point, figure=figure, title=hook if drawn else ""))):
         path = out_dir / name
         img.save(path, "PNG", optimize=True)
         paths.append(path)

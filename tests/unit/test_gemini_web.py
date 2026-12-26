@@ -775,3 +775,59 @@ def test_only_markers_from_the_prompt_are_restored():
     safe, marks = gw.shield("a < b，5 <= 6，<note>，<<<ARTICLE>>>，List<int>")
     assert safe == "a < b，5 <= 6，【【note】】，【【ARTICLE】】，List【【int】】" and marks["ARTICLE"] == "<<<ARTICLE>>>"
     assert gw.unshield("【重點】【【ARTICLE】】內文【note】", marks) == "【重點】<<<ARTICLE>>>內文<note>" and gw.unshield("【【END】】", {}) == "【【END】】"
+
+
+# ---------- 畫圖（2026-12-26） ----------
+
+class _Drawing(_Page):
+    """states 多一個 pics：這一刻畫面上有幾張圖。"""
+    def evaluate(self, js):
+        if js == gw.JS_PICTURES:
+            return self.state.get("pics", 0)
+        if js == gw.JS_PIXELS:
+            return "data:image/png;base64,aGk="
+        return super().evaluate(js)
+
+
+def test_picture_is_taken_only_after_it_stops():
+    page = _Drawing([S(0, False, False, ""), {**S(1, True, False, ""), "pics": 1}, {**S(1, False, True, "你的圖片準備好了。"), "pics": 1}])
+    assert gw._wait_picture(page, 120) == b"hi" and page.i == 3                     # 還在畫的時候不拿
+
+
+def test_an_answer_without_a_picture():
+    said = "我是語言模型，這件事超出我的能力範圍了。"
+    with pytest.raises(gw.GeminiWebUnavailable, match="超出我的能力範圍") as ei:
+        gw._wait_picture(_Drawing([S(1, False, True, said)] * 4), 120)
+    assert ei.value.kind == "no_picture"
+    for t in (said, "這件事超出我的能力範圍了。"):                                                 # 寫稿時遇到同一句，也要當成答非所問
+        with pytest.raises(gw.GeminiWebUnavailable) as ei:
+            gw._wait_answer(_Page([S(1, False, True, t)] * 3, copied=t), 0, 120)
+        assert ei.value.kind == "non_answer"
+
+
+def test_stuck_drawing_gives_up(monkeypatch):
+    clock = iter(range(0, 100_000, 50))
+    monkeypatch.setattr(gw, "time", types.SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda s: None))
+    with pytest.raises(gw.GeminiWebUnavailable, match="還沒畫好"):
+        gw._wait_picture(_Drawing([S(1, True, False, "")]), 240)
+
+
+def test_failing_to_draw_never_pauses_the_writing(web_on, monkeypatch):
+    refs = []
+
+    def page(drive, prompt, mode, wait_s):
+        refs.append(drive.keywords["refs"])
+        raise gw.GeminiWebUnavailable("沒有畫出圖", "no_picture")
+    monkeypatch.setattr(gw, "_with_page", page)
+    for _ in range(3):
+        with pytest.raises(gw.GeminiWebUnavailable):
+            gw.draw("畫一張", ["a.png"])
+    assert gw._fails == 0 and gw.paused() is None and refs[0][0].endswith("/a.png") and len(refs) == 9      # 每次都開新對話，最多送三次
+    answers = [None, b"png"]                                                                              # 第一次卡住，第二次畫出來
+    monkeypatch.setattr(gw, "_with_page", lambda drive, *a: answers.pop(0) or page(drive, *a))
+    assert gw.draw("畫一張", ["a.png"]) == b"png" and answers == []
+    monkeypatch.setenv("GEMINI_WEB", "0")
+    with pytest.raises(gw.GeminiWebUnavailable) as ei:
+        gw.draw("畫一張")
+    assert ei.value.kind == "skip"
+

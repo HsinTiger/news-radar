@@ -16,9 +16,11 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import concurrent.futures
 import contextvars
 import fcntl
+import functools
 import json
 import os
 import re
@@ -199,6 +201,23 @@ def research(prompt: str, timeout_s: int | None = None, resume: str = "") -> dic
     return {**out, "seconds": int(time.monotonic() - t0)}
 
 
+def draw(prompt: str, refs=(), timeout_s: int = 150) -> bytes:
+    """用「建立圖像」畫一張，回 PNG 內容。refs＝附上去的參考圖（角色設定圖）。畫不出來丟 GeminiWebUnavailable（kind=no_picture，不影響寫稿）。
+
+    正常一分鐘左右；2026-12-26 試畫 17 次有 4 次整個卡住、3 次答非所問，開新對話重送就好了，最多送三次。"""
+    if _OFF.get() or not enabled() or _fails >= MAX_FAILS_PER_PROCESS or paused() is not None:
+        raise GeminiWebUnavailable("網頁版這次不接（關掉或暫停中）", "skip")
+    drive = functools.partial(_drive_picture, refs=[str(Path(r).resolve()) for r in refs])
+    for last in (False, False, True):
+        try:
+            return _guarded(lambda p, mode, wait_s: _with_page(drive, p, mode, wait_s), prompt, os.getenv("GEMINI_WEB_MODE", "Neon"), timeout_s)
+        except GeminiWebUnavailable as exc:
+            if last or exc.kind != "no_picture":
+                raise
+            print(f"[GeminiWeb] ↻ {exc}，開新對話重畫一次")
+    raise AssertionError("不會走到這裡")
+
+
 def _guarded(fn, prompt: str, mode: str, wait_s: int):
     """排隊拿鎖、開專用 Chrome、跑一題；登入／真人驗證／額度用完會記暫停。"""
     global _fails
@@ -217,7 +236,7 @@ def _guarded(fn, prompt: str, mode: str, wait_s: int):
                     print(f"[GeminiWeb] ↻ {exc}，開新對話重送一次")
                     out = pool.submit(fn, prompt, mode, wait_s).result(timeout=wait_s + 120)
     except GeminiWebUnavailable as exc:
-        if exc.kind in ("busy", "research_quota", "pending"):      # 深度研究的次數用完或還在跑，一般問答還能用，不暫停
+        if exc.kind in ("busy", "research_quota", "pending", "no_picture"):      # 深度研究的次數用完或還在跑、這次畫不出圖：一般問答還能用，不暫停
             raise
         _fails += 1
         if exc.kind in ("login", "captcha", "quota"):
@@ -417,7 +436,7 @@ JS_COPY_HOOK = """() => { window.__nrCopied = null; const c = navigator.clipboar
     c.__nrHooked = true; } }"""
 
 BLOCK_TEXT = re.compile(r"證明你是人類|確認你不是機器人|unusual traffic|I'm not a robot", re.I)
-NON_ANSWER = re.compile(r"我只是(個|一個)語言模型|我只會生成文本|無法幫上忙|I'?m (just )?a language model|can'?t help with that", re.I)
+NON_ANSWER = re.compile(r"我只?是(個|一個)?語言模型|超出我的能力範圍|我只會生成文本|無法幫上忙|I'?m (just )?a language model|can'?t help with that", re.I)
 LIMIT_TEXT = re.compile(r"(已達|達到|超過).{0,12}(上限|限制|額度)|usage limit|limit reached|稍後再試|try again later"
                         r"|發生錯誤|Something went wrong", re.I)
 
@@ -630,6 +649,75 @@ def _ready_for_research(page, mode: str, tries: int = 3) -> None:
                 return
             page.wait_for_timeout(700)
     raise GeminiWebUnavailable(f"深度研究要用 {mode} 而且工具開著才送；現在模型「{shown}」、工具{'開' if on else '沒開'}", "error")
+
+
+# ---------- 畫圖（2026-12-26 主編：封面用網頁版的生圖，瑞瑞跟達達換可愛的新版本） ----------
+
+JS_PICTURES = """() => { const r = [...document.querySelectorAll('model-response')].pop();
+  return r ? [...r.querySelectorAll('img')].filter(i => i.naturalWidth > 600).length : 0; }"""
+# 圖是 blob:，用 fetch 抓不到；畫到畫布上再讀出來
+JS_PIXELS = """() => { const r = [...document.querySelectorAll('model-response')].pop();
+  const i = [...r.querySelectorAll('img')].filter(i => i.naturalWidth > 600)[0], c = document.createElement('canvas');
+  c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/png'); }"""
+
+
+def _attach(page, path: str) -> None:
+    page.locator(SEL_TOOLS).first.click(timeout=15_000)
+    page.wait_for_timeout(1_000)
+    with page.expect_file_chooser(timeout=15_000) as picked:
+        page.locator('.cdk-overlay-container [role="menuitem"]').filter(has_text="上傳檔案").first.click(timeout=8_000)
+    picked.value.set_files(path)
+    page.wait_for_timeout(3_500)
+
+
+def _wait_picture(page, wait_s: int) -> bytes:
+    """等到圖出來、停止鈕不見。回答完了卻沒有圖，就是這次畫不出來。"""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(3_000)
+        _check_blocked(page)
+        if page.evaluate(JS_STOP_VISIBLE):
+            continue
+        if page.evaluate(JS_PICTURES):
+            page.wait_for_timeout(2_000)
+            return base64.b64decode(page.evaluate(JS_PIXELS).split(",", 1)[1])
+        last = page.locator(SEL_RESP)
+        if last.count() and last.last.locator(SEL_COPY).count():
+            page.wait_for_timeout(4_000)                 # 字先出來、圖晚一點
+            if page.evaluate(JS_PICTURES):
+                continue
+            raise GeminiWebUnavailable(f"沒有畫出圖：{_md_text(page).strip()[:80]}", "no_picture")
+    raise GeminiWebUnavailable(f"等了 {wait_s} 秒還沒畫好", "no_picture")
+
+
+def _drive_picture(page, prompt: str, mode: str, wait_s: int, refs=()) -> bytes:  # pragma: no cover - 要真的網頁
+    page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+    _check_blocked(page)
+    page.locator(SEL_EDITOR).first.wait_for(timeout=30_000)
+    _check_blocked(page, deep=True)
+    _pick_mode(page, mode)
+    _open_tools(page)
+    _personalization_off(page)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(500)
+    for ref in refs:
+        _attach(page, ref)
+    page.locator(SEL_TOOLS).first.click(timeout=15_000)
+    page.wait_for_timeout(1_000)
+    tool = page.locator('.cdk-overlay-container [role="menuitemcheckbox"]').filter(has_text="建立圖像")
+    if not tool.count() or tool.first.get_attribute("aria-disabled") == "true":
+        raise GeminiWebUnavailable("工具選單裡的「建立圖像」現在不能用", "no_picture")
+    if tool.first.get_attribute("aria-checked") != "true":
+        tool.first.click(timeout=8_000)
+    else:
+        page.keyboard.press("Escape")
+    page.wait_for_timeout(1_500)
+    page.locator(SEL_EDITOR).first.click()
+    page.keyboard.insert_text(prompt)
+    page.wait_for_timeout(900)
+    page.locator(SEL_SEND).first.click(timeout=60_000)      # 參考圖還在上傳時，送出鈕會先不能按
+    return _wait_picture(page, wait_s)
 
 
 RESEARCH_MARKER = STATE_DIR / "gemini_research_model.json"
