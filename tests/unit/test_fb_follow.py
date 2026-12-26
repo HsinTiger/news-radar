@@ -130,6 +130,15 @@ def test_published_post_links_to_article():
     assert "/p/9ed" in text
 
 
+def test_a_draft_is_never_called_the_full_version():
+    """2026-12-26：12-24 兩則粉專貼文寫「完整版在 Substack」，文章其實還是草稿，讀者點過去找不到。"""
+    from substack_radar import fb_cards
+    for status, url in (("draft", None), ("draft", "https://hsin73.substack.com/p/x"), ("published", None)):
+        text = finalize("內文", "Hsin選觀點", status, url)
+        assert "完整版" not in text and "更多文章在 Substack" in text
+    assert "完整版" not in fb_cards.CTA
+
+
 def test_column_suffix_and_legacy_prefix():
     assert split_column("越拚命，為何越失控｜吹牛免稅") == ("吹牛免稅", "越拚命，為何越失控")
     assert split_column("賺錢有道｜台積電還能不能買？") == ("賺錢有道", "台積電還能不能買？")

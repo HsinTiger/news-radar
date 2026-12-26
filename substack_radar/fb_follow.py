@@ -519,7 +519,7 @@ _FAKE_TRADE = re.compile(
     r"(?:買了|買進|賣了|賣掉|持有|抱著|加碼|停損|進場|出場|虧了|賠了|賺了|梭哈|all\s*in)", re.I)
 # 逐字比對（不抓整串）：「Sam Altman OpenAI」連在一起在文章裡找不到，但三個字各自都在。
 _LATIN_NAME = re.compile(r"(?<![A-Za-z])[A-Z][A-Za-z0-9&'\-]{2,}")
-# 自家平台與通用名稱：貼文本來就會提（「完整版在 Substack」），不是文章裡的出處。
+# 自家平台與通用名稱：貼文本來就會提（「更多文章在 Substack」），不是文章裡的出處。
 _OWN_NAMES = ("Substack", "Facebook", "YouTube", "Podcast", PAGE_NAME)
 # AI 腔（信哥 2026-09-20 回饋）。同步發文只有一次產出、沒有重寫迴圈，所以這些
 # 只記錄不擋稿——擋了就等於那天沒有 FB。破折號是純符號，直接換掉。
@@ -968,7 +968,8 @@ def finalize(post: str, column: str, status: str, url: str | None,
     if status == "published" and url:
         cta = f"👉 沒講完的部分在這篇：{url}"
     else:
-        cta = f"👉 完整版在 Substack，歡迎免費訂閱：{PUB_HOME}"
+        # 2026-12-26 信哥：文章還是草稿時不能說「完整版在 Substack」，讀者點過去找不到（12-24 兩則就這樣）
+        cta = f"👉 更多文章在 Substack，歡迎免費訂閱：{PUB_HOME}"
     return f"{_humanize(_strip_hashtags(post.strip()))}\n\n{cta}\n\n#{column} #{PAGE_NAME}"
 
 

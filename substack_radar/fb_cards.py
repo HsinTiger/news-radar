@@ -25,7 +25,7 @@ W, H = 1600, 800
 SAFE = 64            # 任何字都不能進入這圈邊界（容忍 FB 小幅裁切）
 M = 100              # 版面左右留白
 PAGE_NAME = "主力爸爸我錯了"
-CTA = "完整版  hsin73.substack.com"
+CTA = "更多文章  hsin73.substack.com"      # 畫圖卡時文章可能還是草稿，不能寫「完整版」（2026-12-26）
 
 HOOK_MAX_CHARS = 16
 POINT_MAX_CHARS = 30
